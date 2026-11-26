@@ -119,9 +119,24 @@ extension KeyedEncodingContainer {
     }
 }
 
+struct SnapshotAudit: Codable, Equatable {
+    let snapshotHash: String?
+    let exported: Bool?
+    let capturedAtUtc: String?
+    let cacheAgeSeconds: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case exported
+        case snapshotHash = "snapshot_hash"
+        case capturedAtUtc = "captured_at_utc"
+        case cacheAgeSeconds = "cache_age_seconds"
+    }
+}
+
 struct NativeSnapshot: Codable {
     let schema: String?
     let capturedAtUtc: String?
+    let audit: SnapshotAudit?
     let settings: NativeSettings?
     let status: String?
     let alerts: [String]?
@@ -157,6 +172,7 @@ struct NativeSnapshot: Codable {
     enum CodingKeys: String, CodingKey {
         case schema
         case capturedAtUtc = "captured_at_utc"
+        case audit
         case settings
         case status
         case alerts

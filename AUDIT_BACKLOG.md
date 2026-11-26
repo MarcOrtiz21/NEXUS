@@ -117,15 +117,17 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Test en `tests/test_paper_trading.py`: tres exportaciones con el mismo reparto → una sola fila; cambio de reparto → segunda fila. El valor de cartera sigue actualizándose.
 
-### [ ] 8. Motor ocupado devuelve error 500 · `CÓDIGO`
+### [x] 8. Motor ocupado devuelve error 500 · `CÓDIGO`
 
 **Qué pasa.** `SnapshotService.get` lanza `TimeoutError` si otro hilo calcula y aún no hay instantánea (25 s). `web_dashboard.py` no lo captura (solo hay `HTTPException` en el endpoint de gráficos), así que sale un 500 genérico.
 
-**Cómo hacerlo.** En `api_native` y `api_native_refresh`, capturar `TimeoutError` → `503` con `{"error": "snapshot_busy", "retry_after_seconds": 10}` y cabecera `Retry-After`. En `APIClient.swift`, tratar 503 como «motor ocupado»: reintento con espera, sin mostrar error al usuario hasta agotar reintentos.
+**Cómo hacerlo.** En las rutas de snapshot, capturar `SnapshotBusyError` → `503` con `{"error": "snapshot_busy", "retry_after_seconds": 10}` y cabecera `Retry-After`. Un `TimeoutError` del cálculo devuelve `504 snapshot_timeout`. El cliente nativo reintenta con espera solo las lecturas; el panel web no sustituye la lectura visible con una respuesta de error.
 
 **Hecho cuando.** Test nuevo `tests/test_web_dashboard.py` con un constructor bloqueado → 503 y cuerpo esperado.
 
-### [ ] 9. «Reintentar» no descarga datos nuevos · `CÓDIGO`
+**Verificado en 2B y su revisión.** El servicio rechaza de inmediato una actualización completa concurrente, con o sin caché previa; las lecturas mantienen la captura disponible. `/api/native`, `/api/native/refresh` y `/api/live` distinguen contención (`503 snapshot_busy`) de timeout del cálculo (`504 snapshot_timeout`). El cliente solo interpreta como ocupado el `503` con el código explícito; los intentos completos no se reenvían automáticamente. Una prueba del JavaScript real comprueba que el panel conserva estado, métricas y gráficos ante errores y recupera la lectura en el siguiente éxito.
+
+### [x] 9. «Reintentar» no descarga datos nuevos · `CÓDIGO`
 
 **Qué pasa.** El botón del aviso de error llama a `store.refresh(persist: false)` (`ContentView.swift` ~L112 y ~L136), que solo relee la caché del motor. Tras fallar una actualización completa, reintentar no la repite.
 
@@ -133,7 +135,9 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Comprobación manual descrita en el commit y, si se extrae la decisión a una función pura, test en `native/Tests/PresentationChecks.swift`.
 
-### [ ] 10. La relectura tras un timeout puede pisar datos más nuevos · `CÓDIGO`
+**Verificado en 2D.** «Reintentar» se muestra para fallos de lectura o de actualización, no para avisos de Seguimiento o Ajustes. Tras un fallo de lectura usa `GET /api/native`; un fallo confirmado antes del cálculo (por ejemplo, `503 snapshot_busy` al solicitar el refresco) puede repetir el `POST`. Si no se sabe si se escribió (timeout del cliente, `504`, error de respuesta u otro fallo ambiguo), «Reintentar» solo consulta `GET /api/native/refresh/latest?attempt_id=...`. Un `200` identificado y válido recupera la captura; un `503` identificado respeta `Retry-After`. Un `204`, un identificador incorrecto o ausente o un motor no disponible dejan el resultado inconcluso: se conservan los datos visibles y no se envía otro `POST`. `SnapshotRefreshCoordinator.runRetry` serializa reintentos y los cancela en `shutdown()`. Verificado con 305 tests Python, `scripts/test_native_presentation.sh` y compilación release.
+
+### [x] 10. La relectura tras un timeout puede pisar datos más nuevos · `CÓDIGO`
 
 **Qué pasa.** `followUpAfterTimeout` (`NexusStore.swift` ~L99-112) se lanza como tarea suelta en cada timeout: no se cancela al cerrar ni al hacer otra actualización, pueden coexistir varias, y asigna `snapshot = next` sin comparar fechas.
 
@@ -143,6 +147,10 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 3. `lastRefresh` debe reflejar la fecha de captura del motor, no la hora de la petición.
 
 **Hecho cuando.** Test de `shouldApply` en `PresentationChecks.swift`: más antigua → no se aplica; igual → no; más nueva → sí.
+
+**Verificado en 2C.** `SnapshotService.peek_exported()` y `GET /api/native/refresh/latest` permiten consultar la última captura persistida (`export=True`) sin iniciar otro cálculo (`503 snapshot_busy` si sigue corriendo, `204` si no hay ninguna, `200` solo con captura exportada). `Models.swift` decodifica `audit`; `PresentationPolicy.shouldApply` exige `audit.exported == true` y fecha estrictamente posterior a la visible y a la base del timeout (además de no anterior al inicio del intento), rechazando lecturas ordinarias con hora nueva, fechas iguales/antiguas/inválidas y respuestas tardías. `PresentationPolicy.snapshotDataDate` y `NexusStore` separan fecha real de los datos (`lastRefresh`), fecha de captura (`lastCapturedAt`) y hora de recepción (`lastReceivedAt`). `SnapshotRefreshCoordinator` mantiene una sola tarea de recuperación cancelable ante un nuevo refresco, un segundo timeout o el cierre. Verificado con 302 tests Python, `scripts/test_native_presentation.sh` y compilación release.
+
+**Ajustes tras revisar 2C.** El temporizador y la reactivación tras reposo no cancelan una recuperación activa ni encolan otro refresco. La app informa si la comprobación termina sin poder confirmar una captura. El `POST /api/native/refresh` y el sondeo usan el mismo `attempt_id`; el sondeo solo acepta una respuesta que confirme ese identificador. El motor guarda en memoria los cuatro últimos intentos identificados que terminaron, aunque se produzcan actualizaciones de otros clientes. Si ese resultado ya no está disponible (por ejemplo, tras reiniciar el motor), la app no adopta una exportación ajena y conserva los datos visibles. Las peticiones sin identificador mantienen su comportamiento anterior.
 
 ### [x] 11. Un campo inesperado tumba toda la pantalla; falta test de contrato · `CÓDIGO`
 
@@ -421,16 +429,18 @@ Inspector de activo poco descubrible (añadir pista en la tabla); Historial sin 
 
 ## 5. Mantenimiento
 
-### [ ] 40. Ciclo de vida del motor · `MEDIDO` / `CÓDIGO`
+### [x] 40. Ciclo de vida del motor · `MEDIDO` / `CÓDIGO`
 
 **Qué pasa.** El 10-nov había un motor arrancado el 6-nov, sin proceso padre (PPID 1), con 210 MB, al que la app nueva se conectó sin más. Su línea de comandos (`-m uvicorn …`) es la del arranque antiguo, no la del `EngineProcess.swift` actual: **sin confirmar** qué lo lanzó. La app solo detiene su motor en un cierre ordenado (`willTerminateNotification`); si se cierra a la fuerza queda huérfano. `stopForeignEngine` envía `SIGTERM` al PID que diga `/api/health` sin verificar qué proceso es.
 
 **Cómo hacerlo.**
-1. Pasar `NEXUS_PARENT_PID` al motor; un hilo vigilante lo cierra si ese proceso desaparece.
-2. `/api/health` devuelve también la ruta del proyecto y la hora de arranque; la app solo reutiliza o detiene un motor cuya ruta coincida con la suya.
-3. Averiguar el origen del motor con la línea de comandos antigua (¿app instalada desactualizada respecto al código?).
+1. El bootstrap propio detecta el cierre del padre por EOF de una tubería dedicada, sin comprobar PIDs ajenos. Pide un cierre ordenado y sale tras 5 s si no termina. Los motores iniciados fuera de la app no usan esa tubería.
+2. `/api/health` declara el proyecto y el arranque. La app solo reutiliza un motor compatible y solo detiene su propio `Process`, esperando su salida real antes de reemplazarlo. Un timeout o una respuesta incompatible no autorizan arrancar otro. Ajustes y Seguimiento validan el proyecto antes de escribir.
+3. El proceso histórico observado no se atribuye a un lanzador concreto; no se modifica ni se usa para validar el arreglo.
 
-**Hecho cuando.** Cerrar la app a la fuerza deja el puerto 8765 libre en menos de 10 s; test del vigilante en Python.
+**Hecho cuando.** El cierre forzado del padre libera en menos de 10 s el puerto del hijo de prueba; se ensaya con un puerto efímero, sin tocar el 8765 de la app instalada. También se comprueba el cierre lento y que no salen POST hacia otro proyecto.
+
+**Verificado en 2A.** Pruebas de bootstrap, propiedad, clasificación de la sonda, cierre real y escritura condicional. La primera actualización tras instalar esta versión puede requerir que el usuario reinicie un motor antiguo que no exponga identidad. No se instala ni reinicia el motor en la verificación.
 
 ### [ ] 41. Código heredado que ya no usa la app · `REVISIÓN` / decisión
 

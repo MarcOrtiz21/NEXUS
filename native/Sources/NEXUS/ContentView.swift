@@ -108,8 +108,10 @@ struct ContentView: View {
                         .foregroundStyle(NexusTheme.text)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    NexusActionButton(title: "Reintentar", systemImage: "arrow.clockwise") {
-                        Task { await store.refresh(persist: false) }
+                    if store.canRetryRefresh {
+                        NexusActionButton(title: "Reintentar", systemImage: "arrow.clockwise", disabled: store.loading) {
+                            Task { await store.retryLastFailure() }
+                        }
                     }
                 }
                 .padding(.horizontal, NexusLayout.pagePadding)
@@ -132,8 +134,15 @@ struct ContentView: View {
                             detail: store.errorMessage ?? "El motor no ha devuelto un snapshot. Reintenta; si Yahoo tarda, se usará la última caché local.",
                             symbol: "wifi.exclamationmark"
                         )
-                        NexusActionButton(title: "Reintentar", systemImage: "arrow.clockwise", role: .prominent) {
-                            Task { await store.refresh(persist: false) }
+                        if store.canRetryRefresh {
+                            NexusActionButton(
+                                title: "Reintentar",
+                                systemImage: "arrow.clockwise",
+                                role: .prominent,
+                                disabled: store.loading
+                            ) {
+                                Task { await store.retryLastFailure() }
+                            }
                         }
                     }
                     .padding(NexusLayout.pagePadding)

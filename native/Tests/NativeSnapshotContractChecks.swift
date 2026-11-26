@@ -12,6 +12,7 @@ enum NativeSnapshotContractChecks {
         let snapshot = try NexusAPIClient.decodeNativeSnapshot(fixture)
         try expect(snapshot.schema == "nexus.native.v1", "schema")
         try expect(snapshot.capturedAtUtc == "2026-01-08T14:00:00+00:00", "captured_at_utc")
+        try expect(snapshot.audit?.exported == false && snapshot.audit?.capturedAtUtc == snapshot.capturedAtUtc, "audit")
         try expect(snapshot.status == "BLOCKED" && snapshot.statusChip?.macroBlock == true, "status_chip")
         try expect(snapshot.blockBanner?.countdownSeconds == 7_200, "block_banner.countdown_seconds")
         try expect(snapshot.calendar?.shouldBlock == true, "calendar.should_block")

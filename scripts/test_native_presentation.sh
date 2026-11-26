@@ -18,8 +18,10 @@ echo "SDK de las pruebas nativas: $NEXUS_TEST_SDK"
 swiftc -parse-as-library -O -sdk "$NEXUS_TEST_SDK" \
   "$NEXUS_TEST_SOURCES/Models.swift" \
   "$NEXUS_TEST_SOURCES/APIClient.swift" \
+  "$NEXUS_TEST_SOURCES/EngineProcess.swift" \
   "$NEXUS_TEST_SOURCES/ChartDataStore.swift" \
   "$NEXUS_TEST_SOURCES/PresentationPolicy.swift" \
+  "$NEXUS_TEST_SOURCES/SnapshotRefreshCoordinator.swift" \
   "$NEXUS_TEST_SOURCES/Theme.swift" \
   "$NEXUS_TEST_SOURCES/Localization.swift" \
   "$NEXUS_TEST_SOURCES/LiquidGlass.swift" \

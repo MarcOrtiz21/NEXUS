@@ -6,18 +6,21 @@ from __future__ import annotations
 
 import os
 import time
+from datetime import datetime, timezone
 from itertools import chain
 from pathlib import Path
+from typing import Callable
+from uuid import UUID
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from chart_series import ChartSeriesUnavailable, chart_series_service
 from config import WEB_DASHBOARD_HOST, WEB_DASHBOARD_PORT
 from history_view import summarize_history
 from paper_trading import summarize_paper_trading
 from signal_track_record import evaluate_track_record
-from snapshot_service import snapshot_service
+from snapshot_service import SnapshotBusyError, snapshot_service
 from user_settings import (
     NATIVE_SETTINGS_KEYS,
     native_settings_payload,
@@ -28,6 +31,7 @@ from user_settings import (
 app = FastAPI(title="NEXUS Dashboard", version="1.18")
 
 _STARTED_AT = time.time()
+_STARTED_AT_UTC = datetime.fromtimestamp(_STARTED_AT, tz=timezone.utc).isoformat()
 _CODE_ROOT = Path(__file__).resolve().parent
 
 
@@ -88,6 +92,7 @@ def home() -> str:
 </head>
 <body>
   <h1>NEXUS Dashboard</h1>
+  <p id="refreshNotice" class="sub" role="status"></p>
   <div class="grid">
     <div class="card"><h2>Estado motor</h2><div id="status" class="metric">—</div><div id="calendar" class="sub"></div></div>
     <div class="card"><h2>Diagnóstico macro</h2><div id="macroAction" class="metric">—</div><div id="score" class="sub"></div></div>
@@ -104,6 +109,7 @@ def home() -> str:
   </div>
   <script>
     let scoreChart, vixChart, curveChart, rotationChart, signalChart;
+    let refreshing = false;
     const vixHistory = [];
     const curveHistory = [];
 
@@ -113,14 +119,41 @@ def home() -> str:
       if (arr.length > max) arr.shift();
     }
 
-    async function refresh() {
-      const [live, history, paper, track] = await Promise.all([
-        fetch('/api/live').then(r => r.json()),
-        fetch('/api/history').then(r => r.json()),
-        fetch('/api/paper').then(r => r.json()),
-        fetch('/api/track-record').then(r => r.json()),
-      ]);
+    async function fetchDashboardJSON(path) {
+      const response = await fetch(path);
+      if (response.ok) return response.json();
+      if (path === '/api/live' && response.status === 503) {
+        const payload = await response.json().catch(() => null);
+        if (payload?.error === 'snapshot_busy') {
+          throw Object.assign(new Error('Motor ocupado'), { code: 'snapshot_busy' });
+        }
+      }
+      throw new Error(`HTTP ${response.status}`);
+    }
 
+    async function refresh() {
+      if (refreshing) return;
+      refreshing = true;
+      const notice = document.getElementById('refreshNotice');
+      try {
+        const [live, history, paper, track] = await Promise.all([
+          fetchDashboardJSON('/api/live'),
+          fetchDashboardJSON('/api/history'),
+          fetchDashboardJSON('/api/paper'),
+          fetchDashboardJSON('/api/track-record'),
+        ]);
+        renderDashboard(live, history, paper, track);
+        notice.textContent = '';
+      } catch (error) {
+        notice.textContent = error?.code === 'snapshot_busy'
+          ? 'Motor ocupado. Esta consulta no actualizó los datos.'
+          : 'No se pudo actualizar el panel.';
+      } finally {
+        refreshing = false;
+      }
+    }
+
+    function renderDashboard(live, history, paper, track) {
       document.getElementById('status').textContent = live.status;
       document.getElementById('calendar').textContent = live.calendar.should_block
         ? `Calendario: bloqueo ${live.calendar.block_hours}h`
@@ -220,15 +253,41 @@ def home() -> str:
 """
 
 
+def _snapshot_busy_response(exc: SnapshotBusyError) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={
+            "error": "snapshot_busy",
+            "retry_after_seconds": exc.retry_after_seconds,
+            "detail": str(exc),
+        },
+        headers={"Retry-After": str(exc.retry_after_seconds)},
+    )
+
+
+def _snapshot_response(build: Callable[[], dict]) -> JSONResponse:
+    try:
+        snapshot = build()
+    except SnapshotBusyError as exc:
+        return _snapshot_busy_response(exc)
+    except TimeoutError:
+        # El cálculo llegó a ejecutarse y agotó su plazo: no es contención.
+        return JSONResponse(
+            status_code=504,
+            content={"error": "snapshot_timeout", "detail": "El cálculo del motor agotó su tiempo de espera."},
+        )
+    return JSONResponse(snapshot)
+
+
 @app.get("/api/live")
 def api_live() -> JSONResponse:
-    return JSONResponse(_build_live_snapshot())
+    return _snapshot_response(_build_live_snapshot)
 
 
 @app.get("/api/native")
 def api_native() -> JSONResponse:
     """Contrato completo para la app SwiftUI."""
-    return JSONResponse(snapshot_service.get())
+    return _snapshot_response(snapshot_service.get)
 
 
 @app.get("/api/native/chart/{ticker}")
@@ -271,9 +330,24 @@ def api_native_settings(payload: dict) -> JSONResponse:
 
 @app.get("/api/native/refresh")
 @app.post("/api/native/refresh")
-def api_native_refresh() -> JSONResponse:
+def api_native_refresh(attempt_id: UUID | None = None) -> JSONResponse:
     """Igual que /api/native pero persistiendo snapshot en historial."""
-    return JSONResponse(snapshot_service.get(force=True, export=True))
+    return _snapshot_response(lambda: snapshot_service.get(force=True, export=True, attempt_id=attempt_id))
+
+
+@app.get("/api/native/refresh/latest")
+def api_native_refresh_latest(attempt_id: UUID | None = None) -> Response:
+    """Consulta una captura en memoria. Un 204 no certifica que no se haya escrito en disco."""
+    try:
+        snapshot = snapshot_service.peek_exported(attempt_id=attempt_id)
+    except SnapshotBusyError as exc:
+        response = _snapshot_busy_response(exc)
+    else:
+        response = Response(status_code=204) if snapshot is None else JSONResponse(snapshot)
+    response.headers["Cache-Control"] = "no-store"
+    if attempt_id is not None:
+        response.headers["X-Nexus-Refresh-Id"] = str(attempt_id)
+    return response
 
 
 @app.get("/api/history")
@@ -298,6 +372,8 @@ def api_health() -> JSONResponse:
         "service": "nexus",
         "version": "1.18",
         "pid": os.getpid(),
+        "project_root": str(_CODE_ROOT),
+        "started_at_utc": _STARTED_AT_UTC,
         "code_stale": code_changed_since_start(),
         "capabilities": {
             "rotation_companies": True,

@@ -1,17 +1,41 @@
 import Foundation
 import OSLog
+import Darwin
 
 private let nativeAPILogger = Logger(subsystem: "com.nexus.workstation", category: "NativeAPI")
 
-struct EngineHealth: Decodable {
+struct EngineHealth: Decodable, Equatable {
+    let service: String?
     let version: String?
     let pid: Int32?
     let codeStale: Bool?
+    let projectRoot: String?
+    let startedAtUtc: String?
 
     enum CodingKeys: String, CodingKey {
-        case version, pid
+        case service, version, pid
         case codeStale = "code_stale"
+        case projectRoot = "project_root"
+        case startedAtUtc = "started_at_utc"
     }
+}
+
+enum EngineProbe: Equatable {
+    case health(EngineHealth)
+    case connectionRefused
+    case incompatibleService
+    case inconclusive
+}
+
+enum RefreshRecoveryResult {
+    /// El intento consultado terminó y devolvió su captura guardada.
+    case completed(NativeSnapshot)
+    /// El refresco sigue en curso en el motor (HTTP 503 snapshot_busy).
+    case stillRunning(retryAfterSeconds: Int)
+    /// El motor no conserva el resultado. No dice si llegó a persistir datos.
+    case resultUnavailable
+    /// La respuesta no confirma que el motor haya consultado este intento.
+    case unverified
 }
 
 enum NexusAPIError: LocalizedError {
@@ -20,6 +44,9 @@ enum NexusAPIError: LocalizedError {
     case empty
     case decoding(Error)
     case invalidSnapshot(field: String, reason: String)
+    case engineUnavailable(String)
+    case engineBusy(retryAfterSeconds: Int?)
+    case snapshotTimedOut
 
     var errorDescription: String? {
         switch self {
@@ -28,6 +55,13 @@ enum NexusAPIError: LocalizedError {
         case .empty: return "Respuesta vacía"
         case .decoding(let err): return "JSON: \(Self.describeDecodingError(err))"
         case .invalidSnapshot(let field, let reason): return "JSON: contrato nativo inválido en \(field) (\(reason))"
+        case .engineUnavailable(let reason): return reason
+        case .snapshotTimedOut: return "El motor inició el cálculo, pero agotó su tiempo de espera."
+        case .engineBusy(let seconds):
+            if let seconds, seconds > 0 {
+                return "El motor está ocupado con otra actualización. Reintenta en unos \(seconds) s."
+            }
+            return "El motor está ocupado con otra actualización. Reintenta en unos segundos."
         }
     }
 
@@ -56,48 +90,135 @@ enum NexusAPIError: LocalizedError {
 }
 
 actor NexusAPIClient {
+    typealias Sleeper = @Sendable (Duration) async throws -> Void
+
     var baseURL: URL
     private let session: URLSession
+    private let sleep: Sleeper
 
-    init(baseURL: URL = URL(string: "http://127.0.0.1:8765")!) {
+    init(
+        baseURL: URL = URL(string: "http://127.0.0.1:8765")!,
+        configuration: URLSessionConfiguration? = nil,
+        sleep: @escaping Sleeper = { try await Task.sleep(for: $0) }
+    ) {
         self.baseURL = baseURL
-        let config = URLSessionConfiguration.ephemeral
+        let config = configuration ?? .ephemeral
         config.timeoutIntervalForRequest = 90
         config.timeoutIntervalForResource = 330
         self.session = URLSession(configuration: config)
-    }
-
-    func health() async -> Bool {
-        await engineHealth() != nil
+        self.sleep = sleep
     }
 
     /// Estado del motor que escucha en el puerto, aunque no lo haya lanzado esta app.
-    func engineHealth() async -> EngineHealth? {
-        guard let url = URL(string: "/api/health", relativeTo: baseURL) else { return nil }
-        var request = URLRequest(url: url)
+    func probeEngine() async -> EngineProbe {
+        guard let url = URL(string: "/api/health", relativeTo: baseURL)?.absoluteURL else { return .inconclusive }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.timeoutInterval = 2
         do {
             let (data, response) = try await session.data(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            return (try? JSONDecoder().decode(EngineHealth.self, from: data))
-                ?? EngineHealth(version: nil, pid: nil, codeStale: nil)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  http.url == url,
+                  let health = try? JSONDecoder().decode(EngineHealth.self, from: data) else {
+                return .incompatibleService
+            }
+            return .health(health)
         } catch {
-            return nil
+            return Self.isConnectionRefused(error as NSError) ? .connectionRefused : .inconclusive
         }
     }
 
-    func fetchNative(persist: Bool) async throws -> NativeSnapshot {
+    private static func isConnectionRefused(_ error: NSError) -> Bool {
+        if error.domain == NSPOSIXErrorDomain, error.code == Int(ECONNREFUSED) { return true }
+        // CFNetwork puede entregar el errno dentro del error de transporte.
+        if error.userInfo["_kCFStreamErrorDomainKey"] as? Int == 1,
+           error.userInfo["_kCFStreamErrorCodeKey"] as? Int == Int(ECONNREFUSED) { return true }
+        return (error.userInfo[NSUnderlyingErrorKey] as? NSError).map(isConnectionRefused) ?? false
+    }
+
+    private func requireCompatibleEngine(projectRoot: String) async throws {
+        let probe = await probeEngine()
+        try Task.checkCancellation()
+        switch PresentationPolicy.engineDisposition(probe: probe, ownedPID: nil, expectedProjectRoot: projectRoot) {
+        case .reuse: return
+        case .rejectForeign(let reason):
+            throw NexusAPIError.engineUnavailable(PresentationPolicy.foreignEngineMessage(for: reason))
+        case .startOwned, .restartOwned, .unconfirmed:
+            throw NexusAPIError.engineUnavailable("No se pudo confirmar un motor de este proyecto. No se guardaron cambios.")
+        }
+    }
+
+    func fetchNative(persist: Bool, attemptID: UUID? = nil) async throws -> NativeSnapshot {
         let path = persist ? "/api/native/refresh" : "/api/native"
-        guard let url = URL(string: path, relativeTo: baseURL) else { throw NexusAPIError.badURL }
+        let url = try snapshotURL(path, attemptID: persist ? attemptID : nil)
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = persist ? "POST" : "GET"
         // Tras días sin abrir, la descarga completa de todas las capas ronda 2-3 min.
         request.timeoutInterval = persist ? 300 : 90
-        let (data, response) = try await perform(request, attempts: persist ? 1 : 3)
+        let (data, response) = try await perform(
+            request,
+            attempts: persist ? 1 : 3,
+            respectRetryAfter: !persist
+        )
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            if let retryAfter = Self.snapshotBusyRetryAfter(response: http, data: data) {
+                throw NexusAPIError.engineBusy(retryAfterSeconds: retryAfter)
+            }
+            if http.statusCode == 504,
+               (try? JSONDecoder().decode(SnapshotErrorPayload.self, from: data))?.error == "snapshot_timeout" {
+                throw NexusAPIError.snapshotTimedOut
+            }
             throw NexusAPIError.http(http.statusCode)
         }
         guard !data.isEmpty else { throw NexusAPIError.empty }
         return try Self.decodeNativeSnapshot(data)
+    }
+
+    private func snapshotURL(_ path: String, attemptID: UUID?) throws -> URL {
+        guard let relative = URL(string: path, relativeTo: baseURL),
+              var components = URLComponents(url: relative.absoluteURL, resolvingAgainstBaseURL: false) else {
+            throw NexusAPIError.badURL
+        }
+        if let attemptID {
+            components.queryItems = [URLQueryItem(name: "attempt_id", value: attemptID.uuidString)]
+        }
+        guard let url = components.url else { throw NexusAPIError.badURL }
+        return url
+    }
+
+    /// Consulta el resultado de ese intento, sin iniciar otro cálculo.
+    func fetchCompletedRefresh(attemptID: UUID) async throws -> RefreshRecoveryResult {
+        let url = try snapshotURL("/api/native/refresh/latest", attemptID: attemptID)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.timeoutInterval = 15
+        let (data, response) = try await perform(request, attempts: 1)
+        guard let http = response as? HTTPURLResponse else { throw NexusAPIError.empty }
+        let retryAfter = Self.snapshotBusyRetryAfter(response: http, data: data)
+        guard http.statusCode == 200 || http.statusCode == 204 || retryAfter != nil else {
+            throw NexusAPIError.http(http.statusCode)
+        }
+        // Un motor anterior puede ignorar el parámetro. No se puede inferir ni
+        // que haya terminado este intento ni que sea seguro repetirlo.
+        guard http.value(forHTTPHeaderField: "X-Nexus-Refresh-Id")
+            .flatMap({ UUID(uuidString: $0) }) == attemptID else { return .unverified }
+        if http.statusCode == 204 { return .resultUnavailable }
+        if let retryAfter { return .stillRunning(retryAfterSeconds: retryAfter) }
+        guard !data.isEmpty else { throw NexusAPIError.empty }
+        return .completed(try Self.decodeNativeSnapshot(data))
+    }
+
+    /// Extrae el tiempo de espera cuando el motor responde 503 por cálculo en curso.
+    /// Devuelve `nil` si el 503 no corresponde a un bloqueo de snapshot ocupado.
+    static func snapshotBusyRetryAfter(response: HTTPURLResponse, data: Data) -> Int? {
+        guard response.statusCode == 503 else { return nil }
+        let payload = try? JSONDecoder().decode(SnapshotErrorPayload.self, from: data)
+        guard payload?.error == "snapshot_busy" else { return nil }
+        let headerSeconds = response.value(forHTTPHeaderField: "Retry-After")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { Int($0) }
+            .flatMap { $0 > 0 ? $0 : nil }
+        let payloadSeconds = payload?.retryAfterSeconds.flatMap { $0 > 0 ? $0 : nil }
+        let rawSeconds = headerSeconds ?? payloadSeconds ?? 10
+        return min(30, max(1, rawSeconds))
     }
 
     static func decodeNativeSnapshot(_ data: Data) throws -> NativeSnapshot {
@@ -189,7 +310,8 @@ actor NexusAPIClient {
         }
     }
 
-    func saveWatchlist(_ tickers: [String]) async throws -> [String] {
+    func saveWatchlist(_ tickers: [String], projectRoot: String) async throws -> [String] {
+        try await requireCompatibleEngine(projectRoot: projectRoot)
         guard let url = URL(string: "/api/native/watchlist", relativeTo: baseURL) else { throw NexusAPIError.badURL }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -204,7 +326,8 @@ actor NexusAPIClient {
         return payload.watchlist ?? tickers
     }
 
-    func saveSettings(_ settings: NativeSettings) async throws -> NativeSettings {
+    func saveSettings(_ settings: NativeSettings, projectRoot: String) async throws -> NativeSettings {
+        try await requireCompatibleEngine(projectRoot: projectRoot)
         guard let url = URL(string: "/api/native/settings", relativeTo: baseURL) else { throw NexusAPIError.badURL }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -221,26 +344,50 @@ actor NexusAPIClient {
 
     /// Reintenta únicamente lecturas ante errores de red o 5xx. Las escrituras
     /// siguen siendo de un solo intento para evitar efectos duplicados.
-    private func perform(_ request: URLRequest, attempts: Int) async throws -> (Data, URLResponse) {
+    private func perform(
+        _ request: URLRequest,
+        attempts: Int,
+        respectRetryAfter: Bool = false
+    ) async throws -> (Data, URLResponse) {
         let total = max(1, attempts)
         var lastError: Error?
         for attempt in 0..<total {
+            try Task.checkCancellation()
+            let result: (Data, URLResponse)
             do {
-                let result = try await session.data(for: request)
-                if let http = result.1 as? HTTPURLResponse,
-                   http.statusCode >= 500,
-                   attempt + 1 < total {
-                    try await Task.sleep(nanoseconds: UInt64(250_000_000 * (attempt + 1)))
-                    continue
-                }
-                return result
+                result = try await session.data(for: request)
             } catch {
+                if error is CancellationError { throw error }
+                try Task.checkCancellation()
                 lastError = error
                 guard attempt + 1 < total else { throw error }
-                try await Task.sleep(nanoseconds: UInt64(250_000_000 * (attempt + 1)))
+                try await sleep(.milliseconds(250 * (attempt + 1)))
+                continue
             }
+            if let http = result.1 as? HTTPURLResponse,
+               http.statusCode >= 500,
+               attempt + 1 < total {
+                if respectRetryAfter,
+                   let retryAfter = Self.snapshotBusyRetryAfter(response: http, data: result.0) {
+                    try await sleep(.seconds(retryAfter))
+                } else {
+                    try await sleep(.milliseconds(250 * (attempt + 1)))
+                }
+                continue
+            }
+            return result
         }
         throw lastError ?? NexusAPIError.empty
+    }
+}
+
+private struct SnapshotErrorPayload: Decodable {
+    let error: String?
+    let retryAfterSeconds: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case error
+        case retryAfterSeconds = "retry_after_seconds"
     }
 }
 

@@ -9,6 +9,21 @@ final class EngineProcess {
     import sys
     print("[engine] Python inicializado", file=sys.stderr, flush=True)
     root, packages = sys.argv[1:3]
+    if sys.argv[3:] == ["--watch-parent"]:
+        import signal
+        import threading
+        import time
+
+        def watch_parent():
+            # La app conserva el único extremo de escritura. Su salida
+            # (también forzada) cierra el canal sin depender de un PID.
+            while os.read(0, 1):
+                pass
+            signal.raise_signal(signal.SIGTERM)
+            time.sleep(5)
+            os._exit(1)
+
+        threading.Thread(target=watch_parent, daemon=True).start()
     if packages:
         sys.path.insert(0, packages)
     print("[engine] Accediendo al proyecto", file=sys.stderr, flush=True)
@@ -21,20 +36,26 @@ final class EngineProcess {
     """
     private var process: Process?
     private var outputPipe: Pipe?
+    private var parentChannel: Pipe?
     private let diagnostics = EngineStartupDiagnostics()
     private let repoRoot: URL
+    private let packagesOverride: URL?
+    private(set) var stopRequested = false
 
-    init(repoRoot: URL) {
+    init(repoRoot: URL, packagesOverride: URL? = nil) {
         self.repoRoot = repoRoot
+        self.packagesOverride = packagesOverride
     }
 
     var isRunning: Bool { process?.isRunning == true }
+    var processIdentifier: Int32? { process?.isRunning == true ? process?.processIdentifier : nil }
     var startupStage: String { diagnostics.stage }
 
     func start() throws {
-        if process?.isRunning == true {
-            process?.terminate()
-            process = nil
+        guard !isRunning else {
+            throw CocoaError(.executableLoad, userInfo: [
+                NSLocalizedDescriptionKey: "El motor propio todavía está en ejecución.",
+            ])
         }
 
         let venvPython = repoRoot.appendingPathComponent(".venv/bin/python")
@@ -47,7 +68,7 @@ final class EngineProcess {
         let version = components.firstIndex(of: "Versions").flatMap { index in
             components.indices.contains(index + 1) ? components[index + 1] : nil
         }
-        let sitePackages = version.map {
+        let sitePackages = packagesOverride ?? version.map {
             repoRoot.appendingPathComponent(".venv/lib/python\($0)/site-packages")
         }
         let process = Process()
@@ -55,7 +76,7 @@ final class EngineProcess {
         // El acceso al repo posterior sigue sujeto a los permisos normales del SO.
         process.currentDirectoryURL = URL(fileURLWithPath: "/", isDirectory: true)
         let bootstrapArguments = ["-I", "-B", "-u", "-c", Self.bootstrapCode,
-                                  repoRoot.path, sitePackages?.path ?? ""]
+                                  repoRoot.path, sitePackages?.path ?? "", "--watch-parent"]
         if hasVenv {
             process.executableURL = basePython
             process.arguments = bootstrapArguments
@@ -84,6 +105,8 @@ final class EngineProcess {
         }
         process.environment = environment
         let pipe = Pipe()
+        let lifetime = Pipe()
+        process.standardInput = lifetime
         diagnostics.reset()
         pipe.fileHandleForReading.readabilityHandler = { [diagnostics] handle in
             let data = handle.availableData
@@ -92,20 +115,39 @@ final class EngineProcess {
         }
         process.standardOutput = pipe
         process.standardError = pipe
+        do {
+            try process.run()
+        } catch {
+            pipe.fileHandleForReading.readabilityHandler = nil
+            throw error
+        }
         outputPipe = pipe
-        try process.run()
+        parentChannel = lifetime
         self.process = process
+        stopRequested = false
     }
 
     func terminate() {
-        process?.terminate()
-        process = nil
-        outputPipe?.fileHandleForReading.readabilityHandler = nil
-        outputPipe = nil
+        guard !stopRequested, let process, process.isRunning else { return }
+        stopRequested = true
+        process.terminate()
+    }
+
+    /// No se suelta el handle ni se deja de drenar la salida mientras termina.
+    @MainActor func waitForExit(timeout: Duration) async throws -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        while isRunning {
+            try Task.checkCancellation()
+            guard clock.now < deadline else { return false }
+            try await clock.sleep(until: min(deadline, clock.now + .milliseconds(50)))
+        }
+        return true
     }
 
     deinit {
-        process?.terminate()
+        terminate()
+        try? parentChannel?.fileHandleForWriting.close()
     }
 }
 

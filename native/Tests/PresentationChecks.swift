@@ -1,8 +1,17 @@
 import Foundation
+import Darwin
 
 /// Smoke test del código de producción sin XCTest (Command Line Tools no lo incluyen).
 @main struct PresentationChecks {
     @MainActor static func main() async throws {
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--engine-parent-fixture" {
+            let root = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+            let engine = EngineProcess(repoRoot: root, packagesOverride: root)
+            try engine.start()
+            defer { engine.terminate() }
+            try await Task.sleep(for: .seconds(12))
+            return
+        }
         do {
             try NativeSnapshotContractChecks.run(fixturePath: CommandLine.arguments[1])
         } catch {
@@ -40,6 +49,1304 @@ import Foundation
         precondition(result.asOf == "2026-10-08" && result.benchmarkAsOf == "2026-10-09")
         await store.load(ticker: "SMH", interval: .oneDay, range: .threeMonths, fallback: [], benchmark: [])
         precondition(calls == 2)
-        print("Native presentation checks passed: Overview layout, VIX, density, expiry, stale-to-fresh and request reuse")
+        try await verifyEngineOwnershipPolicy()
+        try await verifyEngineProbeAndWrites()
+        try await verifyBusyEngineHandling(fixturePath: CommandLine.arguments[1])
+        await verifyRefreshCoalescing()
+        try await verifyTimeoutRecovery(fixturePath: CommandLine.arguments[1])
+        try await verifyRetryBehavior(fixturePath: CommandLine.arguments[1])
+        try await verifyLoopbackRefusal()
+        try await verifyParentLoss()
+        print("Native presentation checks passed: Overview layout, VIX, density, expiry, stale-to-fresh, request reuse, engine ownership, busy 503, refresh coalescing, timeout recovery and retry policy")
     }
+
+    @MainActor private static func verifyEngineOwnershipPolicy() async throws {
+        let fm = FileManager.default
+        let tempBase = fm.temporaryDirectory.appendingPathComponent("nexus-engine-policy-\(UUID().uuidString)", isDirectory: true)
+        let repoA = tempBase.appendingPathComponent("repo-a", isDirectory: true)
+        let repoB = tempBase.appendingPathComponent("repo-b", isDirectory: true)
+        try fm.createDirectory(at: repoA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: repoB, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempBase) }
+
+        precondition(
+            PresentationPolicy.engineDisposition(
+                probe: .connectionRefused,
+                ownedPID: nil,
+                expectedProjectRoot: repoA.path
+            ) == .startOwned
+        )
+
+        let foreignProcess = Process()
+        foreignProcess.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        foreignProcess.arguments = ["30"]
+        try foreignProcess.run()
+        defer {
+            if foreignProcess.isRunning {
+                foreignProcess.terminate()
+                foreignProcess.waitUntilExit()
+            }
+        }
+        let foreignPID = foreignProcess.processIdentifier
+        precondition(foreignPID > 0 && foreignProcess.isRunning)
+
+        let compatibleForeign = EngineHealth(
+            service: "nexus",
+            version: "1.18",
+            pid: foreignPID,
+            codeStale: false,
+            projectRoot: repoA.path + "/",
+            startedAtUtc: "2026-11-18T19:00:00+00:00"
+        )
+        precondition(
+            PresentationPolicy.engineDisposition(
+                health: compatibleForeign,
+                ownedPID: nil,
+                expectedProjectRoot: repoA.path
+            ) == .reuse
+        )
+
+        let staleForeign = EngineHealth(
+            service: "nexus",
+            version: "1.18",
+            pid: foreignPID,
+            codeStale: true,
+            projectRoot: repoA.path,
+            startedAtUtc: "2026-11-18T19:00:00+00:00"
+        )
+        precondition(
+            PresentationPolicy.engineDisposition(
+                health: staleForeign,
+                ownedPID: nil,
+                expectedProjectRoot: repoA.path
+            ) == .rejectForeign(.staleCode)
+        )
+        precondition(
+            PresentationPolicy.engineDisposition(
+                health: staleForeign,
+                ownedPID: foreignPID + 1,
+                expectedProjectRoot: repoA.path
+            ) == .rejectForeign(.staleCode)
+        )
+        precondition(PresentationPolicy.foreignEngineMessage(for: .staleCode).contains("no detiene procesos ajenos"))
+
+        let legacyForeign = EngineHealth(
+            service: "nexus",
+            version: "1.17",
+            pid: foreignPID,
+            codeStale: false,
+            projectRoot: nil,
+            startedAtUtc: nil
+        )
+        precondition(
+            PresentationPolicy.engineDisposition(
+                health: legacyForeign,
+                ownedPID: nil,
+                expectedProjectRoot: repoA.path
+            ) == .rejectForeign(.missingIdentity)
+        )
+
+        let otherRootForeign = EngineHealth(
+            service: "nexus",
+            version: "1.18",
+            pid: foreignPID,
+            codeStale: false,
+            projectRoot: repoB.path,
+            startedAtUtc: "2026-11-18T19:00:00+00:00"
+        )
+        let canonicalRepoB = PresentationPolicy.canonicalProjectPath(repoB.path)!
+        precondition(
+            PresentationPolicy.engineDisposition(
+                health: otherRootForeign,
+                ownedPID: nil,
+                expectedProjectRoot: repoA.path
+            ) == .rejectForeign(.differentProjectRoot(actual: canonicalRepoB))
+        )
+
+        let nonNexusForeign = EngineHealth(
+            service: "other",
+            version: nil,
+            pid: foreignPID,
+            codeStale: false,
+            projectRoot: repoA.path,
+            startedAtUtc: nil
+        )
+        precondition(
+            PresentationPolicy.engineDisposition(
+                health: nonNexusForeign,
+                ownedPID: nil,
+                expectedProjectRoot: repoA.path
+            ) == .rejectForeign(.nonNexusService)
+        )
+
+        try """
+        import signal
+        import time
+        import sys
+        def run(module, **kwargs):
+            stopping = False
+            def stop(*args):
+                nonlocal stopping
+                stopping = True
+            signal.signal(signal.SIGTERM, stop)
+            print("[engine] Fixture listo", file=sys.stderr, flush=True)
+            while not stopping:
+                time.sleep(0.02)
+            time.sleep(0.4)
+        """.write(to: repoA.appendingPathComponent("uvicorn.py"), atomically: true, encoding: .utf8)
+
+        let ownedEngine = EngineProcess(repoRoot: repoA, packagesOverride: repoA)
+        try ownedEngine.start()
+        defer { ownedEngine.terminate() }
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(5)
+        while ownedEngine.isRunning, ownedEngine.startupStage != "Fixture listo", clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        precondition(ownedEngine.startupStage == "Fixture listo", "El bootstrap debe llegar al servidor sintético")
+        guard let ownedPID = ownedEngine.processIdentifier else {
+            preconditionFailure("El motor propio debería exponer su PID mientras está activo")
+        }
+        precondition(ownedPID != foreignPID && ownedEngine.isRunning)
+
+        let staleOwnedHealth = EngineHealth(
+            service: "nexus",
+            version: "1.18",
+            pid: ownedPID,
+            codeStale: true,
+            projectRoot: repoA.path,
+            startedAtUtc: "2026-11-18T19:00:00+00:00"
+        )
+        precondition(
+            PresentationPolicy.engineDisposition(
+                health: staleOwnedHealth,
+                ownedPID: ownedEngine.processIdentifier,
+                expectedProjectRoot: repoA.path
+            ) == .restartOwned
+        )
+
+        ownedEngine.terminate()
+        let exitedEarly = try await ownedEngine.waitForExit(timeout: .milliseconds(50))
+        precondition(!exitedEarly && ownedEngine.isRunning && ownedEngine.processIdentifier == ownedPID)
+        let exited = try await ownedEngine.waitForExit(timeout: .seconds(5))
+        precondition(exited && !ownedEngine.isRunning && ownedEngine.processIdentifier == nil)
+        precondition(foreignProcess.isRunning)
+    }
+
+    private static func verifyEngineProbeAndWrites() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [EngineProbeFixture.self]
+        let client = NexusAPIClient(configuration: config)
+        let root = "/tmp/nexus-project-test"
+        let settings = NativeSettings(refreshIntervalSeconds: 300)
+
+        let rejected: [(EngineProbeFixture.Reply, EngineProbe)] = [
+            (.http(404, ""), .incompatibleService),
+            (.http(200, "no es JSON"), .incompatibleService),
+            (.failure(URLError(.timedOut)), .inconclusive),
+            (.failure(NSError(domain: NSPOSIXErrorDomain, code: Int(ECONNREFUSED))), .connectionRefused),
+        ]
+        for (reply, expected) in rejected {
+            EngineProbeFixture.reset(to: reply)
+            let probe = await client.probeEngine()
+            precondition(probe == expected, "Sonda mal clasificada: \(probe)")
+            let disposition = PresentationPolicy.engineDisposition(probe: probe, ownedPID: nil, expectedProjectRoot: root)
+            precondition((disposition == .startOwned) == (expected == .connectionRefused))
+        }
+
+        EngineProbeFixture.reset(to: .http(200, """
+        {"service":"nexus","project_root":"/tmp/otro-proyecto","code_stale":false}
+        """))
+        do {
+            _ = try await client.saveSettings(settings, projectRoot: root)
+            preconditionFailure("No se pueden guardar ajustes en el motor de otro proyecto")
+        } catch NexusAPIError.engineUnavailable {}
+        do {
+            _ = try await client.saveWatchlist(["SPY"], projectRoot: root)
+            preconditionFailure("No se puede modificar el seguimiento de otro proyecto")
+        } catch NexusAPIError.engineUnavailable {}
+        precondition(EngineProbeFixture.requests == ["GET /api/health", "GET /api/health"])
+
+        EngineProbeFixture.reset(to: .http(200, """
+        {"service":"nexus","project_root":"\(root)","code_stale":false}
+        """))
+        _ = try await client.saveSettings(settings, projectRoot: root)
+        _ = try await client.saveWatchlist(["SPY"], projectRoot: root)
+        precondition(EngineProbeFixture.requests == [
+            "GET /api/health", "POST /api/native/settings",
+            "GET /api/health", "POST /api/native/watchlist",
+        ])
+    }
+
+    private static func verifyBusyEngineHandling(fixturePath: String) async throws {
+        let validSnapshot = try String(contentsOfFile: fixturePath, encoding: .utf8)
+        let busy10 = #"{"error":"snapshot_busy","retry_after_seconds":10,"detail":"ocupado"}"#
+        let busy7 = #"{"error":"snapshot_busy","retry_after_seconds":7}"#
+        let busyHuge = #"{"error":"snapshot_busy","retry_after_seconds":999}"#
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [BusyResponseFixture.self]
+        let sleeps = SleepRecorder()
+        let client = NexusAPIClient(configuration: config) { duration in
+            try sleeps.record(duration)
+        }
+
+        // 1. Lectura normal: 503 con Retry-After → espera y recupera el 200 sin error.
+        sleeps.reset()
+        BusyResponseFixture.reset(queue: [
+            .http(503, busy10, ["Retry-After": "10"]),
+            .http(200, validSnapshot, [:]),
+        ])
+        let recovered = try await client.fetchNative(persist: false)
+        precondition(recovered.capturedAtUtc != nil)
+        precondition(BusyResponseFixture.requests == ["GET /api/native", "GET /api/native"])
+        precondition(sleeps.durations == [.seconds(10)])
+
+        // 2. Lectura normal: agota los 3 intentos respetando JSON/Retry-After acotado y lanza engineBusy.
+        sleeps.reset()
+        BusyResponseFixture.reset(queue: [
+            .http(503, busy7, [:]),
+            .http(503, busyHuge, ["Retry-After": "999"]),
+            .http(503, busy10, ["Retry-After": "10"]),
+        ])
+        do {
+            _ = try await client.fetchNative(persist: false)
+            preconditionFailure("Una lectura con 3 respuestas 503 debe fallar con engineBusy")
+        } catch NexusAPIError.engineBusy(let seconds) {
+            precondition(seconds == 10)
+        }
+        precondition(BusyResponseFixture.requests == ["GET /api/native", "GET /api/native", "GET /api/native"])
+        precondition(sleeps.durations == [.seconds(7), .seconds(30)])
+
+        // 3. Actualización completa: 503 no reintenta, no duerme ni devuelve falso éxito.
+        sleeps.reset()
+        BusyResponseFixture.reset(queue: [
+            .http(503, busy10, ["Retry-After": "10"]),
+            .http(200, validSnapshot, [:]),
+        ])
+        do {
+            _ = try await client.fetchNative(persist: true)
+            preconditionFailure("Un refresco completo con 503 debe fallar de inmediato sin reintentar")
+        } catch NexusAPIError.engineBusy(let seconds) {
+            precondition(seconds == 10)
+        }
+        precondition(BusyResponseFixture.requests == ["POST /api/native/refresh"])
+        precondition(sleeps.durations.isEmpty)
+
+        BusyResponseFixture.reset(queue: [
+            .http(504, #"{"error":"snapshot_timeout"}"#, [:]),
+        ])
+        do {
+            _ = try await client.fetchNative(persist: true)
+            preconditionFailure("Un timeout del cálculo no debe confundirse con contención")
+        } catch NexusAPIError.snapshotTimedOut {}
+        precondition(BusyResponseFixture.requests == ["POST /api/native/refresh"])
+        precondition(sleeps.durations.isEmpty)
+
+        BusyResponseFixture.reset(queue: [
+            .http(503, #"{"detail":"servicio temporalmente no disponible"}"#, ["Retry-After": "10"]),
+        ])
+        do {
+            _ = try await client.fetchNative(persist: true)
+            preconditionFailure("Retry-After sin snapshot_busy no identifica contención")
+        } catch NexusAPIError.http(503) {}
+        precondition(sleeps.durations.isEmpty)
+
+        // 4. Cancelación durante la espera Retry-After corta los reintentos de inmediato.
+        sleeps.reset(failWithCancellation: true)
+        BusyResponseFixture.reset(queue: [
+            .http(503, busy10, ["Retry-After": "10"]),
+            .http(200, validSnapshot, [:]),
+        ])
+        do {
+            _ = try await client.fetchNative(persist: false)
+            preconditionFailure("La cancelación durante Retry-After debe propagar CancellationError")
+        } catch is CancellationError {}
+        precondition(BusyResponseFixture.requests == ["GET /api/native"])
+        precondition(sleeps.durations == [.seconds(10)])
+
+        // 5. Un 503 de gráfico sin snapshot_busy ni Retry-After sigue reportando HTTP 503 con backoff corto.
+        sleeps.reset()
+        BusyResponseFixture.reset(queue: [
+            .http(503, #"{"detail":"sin datos"}"#, [:]),
+            .http(503, #"{"detail":"sin datos"}"#, [:]),
+        ])
+        do {
+            _ = try await client.fetchChart(ticker: "SPY")
+            preconditionFailure("El 503 de gráficos debe propagar HTTP 503")
+        } catch NexusAPIError.http(503) {}
+        precondition(sleeps.durations == [.milliseconds(250)])
+    }
+
+    @MainActor private static func verifyRefreshCoalescing() async {
+        let coordinator = SnapshotRefreshCoordinator()
+        let (stages, signal) = AsyncStream<Bool>.makeStream()
+        var iterator = stages.makeAsyncIterator()
+        var finish: CheckedContinuation<Void, Never>?
+        var calls: [Bool] = []
+        let perform: @MainActor (Bool) async -> Void = { persist in
+            calls.append(persist)
+            await withCheckedContinuation {
+                finish = $0
+                signal.yield(persist)
+            }
+        }
+        let neverPerform: @MainActor (Bool) async -> Void = { _ in
+            preconditionFailure("La petición solapada debe depender de la tanda en vuelo")
+        }
+        func completeStage() {
+            let current = finish!
+            finish = nil
+            current.resume()
+        }
+
+        // Un segundo completo llega cuando el primero está realmente suspendido.
+        let full = coordinator.request(persist: true, perform: perform)!
+        let firstMode = await iterator.next()
+        precondition(firstMode == true)
+        let same = coordinator.request(persist: true, perform: neverPerform)!
+        completeStage()
+        await full.value
+        await same.value
+        precondition(calls == [true])
+
+        // Dos completos detrás de una lectura se convierten en uno; otro
+        // pedido durante ese completo tampoco programa una tercera ejecución.
+        calls.removeAll()
+        let read = coordinator.request(persist: false, perform: perform)!
+        let readMode = await iterator.next()
+        precondition(readMode == false)
+        let queued = coordinator.request(persist: true, perform: neverPerform)!
+        _ = coordinator.request(persist: true, perform: neverPerform)!
+        completeStage()
+        let nextMode = await iterator.next()
+        precondition(nextMode == true)
+        _ = coordinator.request(persist: true, perform: neverPerform)!
+        completeStage()
+        await read.value
+        await queued.value
+        precondition(calls == [false, true])
+
+        // Cerrar la app desarma una escritura que todavía no ha empezado.
+        calls.removeAll()
+        let last = coordinator.request(persist: false, perform: perform)!
+        let lastMode = await iterator.next()
+        precondition(lastMode == false)
+        _ = coordinator.request(persist: true, perform: neverPerform)!
+        coordinator.shutdown()
+        completeStage()
+        await last.value
+        precondition(calls == [false])
+        precondition(coordinator.request(persist: true, perform: neverPerform) == nil)
+        signal.finish()
+    }
+
+    @MainActor private static func verifyTimeoutRecovery(fixturePath: String) async throws {
+        let fixtureData = try Data(contentsOf: URL(fileURLWithPath: fixturePath))
+        let baseObject = try JSONSerialization.jsonObject(with: fixtureData) as! [String: Any]
+
+        func snapshotJSON(
+            capturedAt: String?,
+            exported: Bool?,
+            includeAudit: Bool = true,
+            marketAgeSeconds: Double? = 15,
+            cacheAgeSeconds: Double? = nil,
+            includeFreshness: Bool = true,
+            watchlist: [String] = ["SPY", "GLD"]
+        ) throws -> Data {
+            var dict = baseObject
+            if let capturedAt {
+                dict["captured_at_utc"] = capturedAt
+            } else {
+                dict.removeValue(forKey: "captured_at_utc")
+            }
+            if includeAudit {
+                var audit: [String: Any] = ["snapshot_hash": "hash-\(capturedAt ?? "nil")"]
+                if let capturedAt { audit["captured_at_utc"] = capturedAt }
+                if let exported { audit["exported"] = exported }
+                if let cacheAgeSeconds { audit["cache_age_seconds"] = cacheAgeSeconds }
+                dict["audit"] = audit
+            } else {
+                dict.removeValue(forKey: "audit")
+            }
+            if includeFreshness {
+                var layer: [String: Any] = ["id": "market", "label": "Mercado", "status": "OK"]
+                if let marketAgeSeconds { layer["age_seconds"] = marketAgeSeconds }
+                dict["freshness"] = ["headline": "Mercado", "tone": "ok", "layers": [layer]]
+            } else {
+                dict.removeValue(forKey: "freshness")
+            }
+            dict["watchlist"] = watchlist
+            return try JSONSerialization.data(withJSONObject: dict)
+        }
+
+        func decodeSnapshot(
+            capturedAt: String?,
+            exported: Bool?,
+            includeAudit: Bool = true,
+            marketAgeSeconds: Double? = 15,
+            cacheAgeSeconds: Double? = nil,
+            includeFreshness: Bool = true,
+            watchlist: [String] = ["SPY", "GLD"]
+        ) throws -> NativeSnapshot {
+            let data = try snapshotJSON(
+                capturedAt: capturedAt,
+                exported: exported,
+                includeAudit: includeAudit,
+                marketAgeSeconds: marketAgeSeconds,
+                cacheAgeSeconds: cacheAgeSeconds,
+                includeFreshness: includeFreshness,
+                watchlist: watchlist
+            )
+            return try JSONDecoder().decode(NativeSnapshot.self, from: data)
+        }
+
+        // 1. Regla pura shouldApply: fechas antigua, igual, nueva, inválida, ausente y lectura ordinaria.
+        let s1355 = try decodeSnapshot(capturedAt: "2026-01-08T13:55:00+00:00", exported: true)
+        let s1400 = try decodeSnapshot(capturedAt: "2026-01-08T14:00:00+00:00", exported: true)
+        let s1405Exported = try decodeSnapshot(capturedAt: "2026-01-08T14:05:00+00:00", exported: true)
+        let s1405ReadOnly = try decodeSnapshot(capturedAt: "2026-01-08T14:05:00+00:00", exported: false)
+        let s1405NoAudit = try decodeSnapshot(capturedAt: "2026-01-08T14:05:00+00:00", exported: nil, includeAudit: false)
+        let s1406Manual = try decodeSnapshot(capturedAt: "2026-01-08T14:06:00+00:00", exported: true, watchlist: ["SPY", "QQQ"])
+        let sInvalidDate = try decodeSnapshot(capturedAt: "no-es-fecha", exported: true)
+        let sMissingDate = try decodeSnapshot(capturedAt: nil, exported: true)
+
+        precondition(!PresentationPolicy.shouldApply(new: s1355, current: s1400))
+        precondition(!PresentationPolicy.shouldApply(new: s1400, current: s1400))
+        precondition(PresentationPolicy.shouldApply(new: s1405Exported, current: s1400))
+        precondition(!PresentationPolicy.shouldApply(new: s1405ReadOnly, current: s1400))
+        precondition(!PresentationPolicy.shouldApply(new: s1405NoAudit, current: s1400))
+        precondition(!PresentationPolicy.shouldApply(new: sInvalidDate, current: s1400))
+        precondition(!PresentationPolicy.shouldApply(new: sMissingDate, current: s1400))
+        precondition(!PresentationPolicy.shouldApply(new: s1405Exported, current: sInvalidDate))
+        precondition(!PresentationPolicy.shouldApply(new: s1405Exported, current: s1406Manual, baseline: s1400))
+        precondition(!PresentationPolicy.shouldApply(new: s1405Exported, current: s1400, baseline: s1406Manual))
+        let attemptStart = PresentationPolicy.parseSnapshotDate("2026-01-08T14:05:00.800+00:00")!
+        precondition(!PresentationPolicy.shouldApply(new: s1400, current: nil, baseline: nil, attemptStartedAt: attemptStart))
+        precondition(PresentationPolicy.shouldApply(new: s1405Exported, current: nil, baseline: nil, attemptStartedAt: attemptStart))
+
+        // 2. Separación entre hora de recepción y fecha real de los datos:
+        //    reconstruir una lectura sobre la misma caché vieja no rejuvenece los datos.
+        let cachedRead1 = try decodeSnapshot(capturedAt: "2026-01-08T14:00:00+00:00", exported: false, marketAgeSeconds: 3600)
+        let cachedRead2 = try decodeSnapshot(capturedAt: "2026-01-08T14:05:00+00:00", exported: false, marketAgeSeconds: 3900)
+        let expectedDataDate = PresentationPolicy.parseSnapshotDate("2026-01-08T13:00:00+00:00")!
+        precondition(PresentationPolicy.snapshotDataDate(for: cachedRead1) == expectedDataDate)
+        precondition(PresentationPolicy.snapshotDataDate(for: cachedRead2) == expectedDataDate)
+        let fallbackCacheAge = try decodeSnapshot(
+            capturedAt: "2026-01-08T14:00:00+00:00",
+            exported: false,
+            cacheAgeSeconds: 120,
+            includeFreshness: false
+        )
+        precondition(
+            PresentationPolicy.snapshotDataDate(for: fallbackCacheAge)
+                == PresentationPolicy.parseSnapshotDate("2026-01-08T13:58:00+00:00")
+        )
+        let noAge = try decodeSnapshot(
+            capturedAt: "2026-01-08T14:00:00+00:00",
+            exported: true,
+            includeFreshness: false
+        )
+        precondition(PresentationPolicy.snapshotDataDate(for: noAge) == PresentationPolicy.parseSnapshotDate("2026-01-08T14:00:00+00:00"))
+        precondition(PresentationPolicy.snapshotDataDate(for: sInvalidDate) == nil)
+
+        // 3. El POST y su sondeo comparten identificador; un motor antiguo u otro intento no cuentan.
+        let exportedJSON = String(
+            decoding: try snapshotJSON(capturedAt: "2026-01-08T14:05:00+00:00", exported: true),
+            as: UTF8.self
+        )
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [BusyResponseFixture.self]
+        let sleeps = SleepRecorder()
+        let client = NexusAPIClient(configuration: config) { duration in
+            try sleeps.record(duration)
+        }
+
+        sleeps.reset()
+        let attemptID = UUID(uuidString: "71B67DD8-BE93-466D-9947-505E4DE22649")!
+        let matching = ["X-Nexus-Refresh-Id": attemptID.uuidString.lowercased()]
+        BusyResponseFixture.reset(queue: [
+            .http(200, exportedJSON, [:]),
+            .http(503, #"{"error":"snapshot_busy","retry_after_seconds":12}"#, matching),
+            .http(204, "", matching),
+            .http(200, exportedJSON, matching),
+            .http(200, exportedJSON, ["X-Nexus-Refresh-Id": UUID().uuidString]),
+            .http(200, exportedJSON, [:]), // Motor antiguo que ignora attempt_id.
+            .http(503, #"{"error":"snapshot_busy"}"#, [:]),
+            .http(204, "", [:]),
+            .http(503, #"{"detail":"otro error"}"#, [:]),
+        ])
+        _ = try await client.fetchNative(persist: true, attemptID: attemptID)
+        switch try await client.fetchCompletedRefresh(attemptID: attemptID) {
+        case .stillRunning(let seconds): precondition(seconds == 12)
+        default: preconditionFailure("Se esperaba .stillRunning ante 503 snapshot_busy")
+        }
+        switch try await client.fetchCompletedRefresh(attemptID: attemptID) {
+        case .resultUnavailable: break
+        default: preconditionFailure("Un 204 identificado solo indica que el resultado no está disponible")
+        }
+        switch try await client.fetchCompletedRefresh(attemptID: attemptID) {
+        case .completed(let snap):
+            precondition(snap.capturedAtUtc == "2026-01-08T14:05:00+00:00" && snap.audit?.exported == true)
+        default: preconditionFailure("Se esperaba .completed ante 200")
+        }
+        for _ in 0..<4 {
+            guard case .unverified = try await client.fetchCompletedRefresh(attemptID: attemptID) else {
+                preconditionFailure("Una respuesta sin el identificador correcto nunca confirma este intento")
+            }
+        }
+        do {
+            _ = try await client.fetchCompletedRefresh(attemptID: attemptID)
+            preconditionFailure("503 sin snapshot_busy debe propagar HTTP 503")
+        } catch NexusAPIError.http(503) {}
+        let query = "?attempt_id=\(attemptID.uuidString)"
+        precondition(BusyResponseFixture.requests ==
+            ["POST /api/native/refresh" + query] +
+            Array(repeating: "GET /api/native/refresh/latest" + query, count: 8))
+        precondition(sleeps.durations.isEmpty)
+
+        // 4. Dos timeouts consecutivos: la segunda recuperación cancela la primera y solo queda una activa.
+        do {
+            let coordinator = SnapshotRefreshCoordinator()
+            var firstProbed = false
+            var secondProbes = 0
+            var appliedCount = 0
+            let (firstSleepStarted, firstSleepSignal) = AsyncStream<Void>.makeStream()
+            var firstSleepIter = firstSleepStarted.makeAsyncIterator()
+
+            let firstTask = coordinator.startRecovery(
+                maxAttempts: 3,
+                defaultDelay: .seconds(10),
+                sleep: { _ in
+                    firstSleepSignal.yield(())
+                    try await Task.sleep(for: .seconds(30))
+                },
+                probe: {
+                    firstProbed = true
+                    return .completed(s1405Exported)
+                },
+                onCompleted: { _ in
+                    appliedCount += 1
+                    return true
+                }
+            )!
+            _ = await firstSleepIter.next()
+            precondition(coordinator.isRecovering)
+
+            let secondTask = coordinator.startRecovery(
+                maxAttempts: 3,
+                defaultDelay: .seconds(10),
+                sleep: { _ in },
+                probe: {
+                    secondProbes += 1
+                    return secondProbes == 1
+                        ? .stillRunning(retryAfter: .seconds(5))
+                        : .completed(s1405Exported)
+                },
+                onCompleted: { candidate in
+                    guard PresentationPolicy.shouldApply(new: candidate, current: s1400, baseline: s1400) else {
+                        return false
+                    }
+                    appliedCount += 1
+                    return true
+                }
+            )!
+            await firstTask.value
+            await secondTask.value
+            precondition(!firstProbed && secondProbes == 2 && appliedCount == 1 && !coordinator.isRecovering)
+            firstSleepSignal.finish()
+        }
+
+        // 5. Refresco manual en vuelo cancela la recuperación y una respuesta tardía no pisa captura ni error.
+        do {
+            let coordinator = SnapshotRefreshCoordinator()
+            var visible: NativeSnapshot = s1400
+            var errorText: String? = "Timeout de actualización"
+            let (probeStarted, probeSignal) = AsyncStream<Void>.makeStream()
+            var probeIter = probeStarted.makeAsyncIterator()
+            var probeContinuation: CheckedContinuation<RecoveryProbeOutcome, Never>?
+
+            let recovery = coordinator.startRecovery(
+                maxAttempts: 3,
+                defaultDelay: .seconds(10),
+                sleep: { _ in },
+                probe: {
+                    await withCheckedContinuation { cont in
+                        probeContinuation = cont
+                        probeSignal.yield(())
+                    }
+                },
+                onCompleted: { candidate in
+                    guard PresentationPolicy.shouldApply(new: candidate, current: visible, baseline: s1400) else {
+                        return false
+                    }
+                    visible = candidate
+                    errorText = nil
+                    return true
+                },
+                onUnavailable: { errorText = "No se confirmó una captura" }
+            )!
+            _ = await probeIter.next()
+            precondition(coordinator.isRecovering)
+            var automaticRuns = 0
+            let automatic = coordinator.request(persist: true, automatic: true) { _ in
+                automaticRuns += 1
+            }
+            precondition(automatic == nil && coordinator.isRecovering && automaticRuns == 0)
+
+            // El usuario lanza un refresco manual exitoso que sustituye a la recuperación.
+            let manual = coordinator.request(persist: true) { _ in
+                visible = s1406Manual
+                errorText = nil
+            }!
+            precondition(!coordinator.isRecovering)
+            await manual.value
+
+            // Llega tarde la respuesta del sondeo anterior: no debe pisar visible ni watchlist.
+            probeContinuation?.resume(returning: .completed(s1405Exported))
+            probeContinuation = nil
+            await recovery.value
+            precondition(visible.capturedAtUtc == "2026-01-08T14:06:00+00:00")
+            precondition(visible.watchlist == ["SPY", "QQQ"])
+            precondition(errorText == nil)
+            probeSignal.finish()
+        }
+
+        // 6. Respuesta con lectura ordinaria (exported=false) no pisa la captura ni borra el error.
+        do {
+            let coordinator = SnapshotRefreshCoordinator()
+            var visible: NativeSnapshot = s1400
+            var errorText: String? = "Timeout de actualización"
+            var probes = 0
+            let task = coordinator.startRecovery(
+                maxAttempts: 4,
+                defaultDelay: .seconds(10),
+                sleep: { _ in },
+                probe: {
+                    probes += 1
+                    return .completed(s1405ReadOnly)
+                },
+                onCompleted: { candidate in
+                    guard PresentationPolicy.shouldApply(new: candidate, current: visible, baseline: s1400) else {
+                        return false
+                    }
+                    visible = candidate
+                    errorText = nil
+                    return true
+                },
+                onUnavailable: { errorText = "No se confirmó una captura" }
+            )!
+            await task.value
+            precondition(probes == 1)
+            precondition(visible.capturedAtUtc == "2026-01-08T14:00:00+00:00")
+            precondition(errorText == "No se confirmó una captura")
+        }
+
+        // 7. Un intento sin resultado y uno que agota los sondeos cierran el aviso una sola vez.
+        for outcome: RecoveryProbeOutcome in [.noneAvailable, .stillRunning(retryAfter: .seconds(1)), .failed] {
+            let coordinator = SnapshotRefreshCoordinator()
+            var probes = 0
+            var unavailable = 0
+            let task = coordinator.startRecovery(
+                maxAttempts: 2,
+                sleep: { _ in },
+                probe: { probes += 1; return outcome },
+                onCompleted: { _ in preconditionFailure("No hay captura que aplicar") },
+                onUnavailable: {
+                    precondition(!coordinator.isRecovering)
+                    unavailable += 1
+                }
+            )!
+            await task.value
+            if case .noneAvailable = outcome {
+                precondition(probes == 1)
+            } else {
+                precondition(probes == 2)
+            }
+            precondition(unavailable == 1 && !coordinator.isRecovering)
+            let nextTick = coordinator.request(persist: true, automatic: true) { _ in }
+            precondition(nextTick != nil)
+            await nextTick?.value
+        }
+
+        // 8. Cierre (shutdown) durante la espera y durante una petición en vuelo.
+        do {
+            let coordinator = SnapshotRefreshCoordinator()
+            var probes = 0
+            let (sleepStarted, sleepSignal) = AsyncStream<Void>.makeStream()
+            var sleepIter = sleepStarted.makeAsyncIterator()
+            let task = coordinator.startRecovery(
+                maxAttempts: 4,
+                defaultDelay: .seconds(10),
+                sleep: { _ in
+                    sleepSignal.yield(())
+                    try await Task.sleep(for: .seconds(30))
+                },
+                probe: {
+                    probes += 1
+                    return .completed(s1405Exported)
+                },
+                onCompleted: { _ in true }
+            )!
+            _ = await sleepIter.next()
+            coordinator.shutdown()
+            await task.value
+            precondition(probes == 0 && !coordinator.isRecovering)
+            precondition(
+                coordinator.startRecovery(sleep: { _ in }, probe: { .noneAvailable }, onCompleted: { _ in true }) == nil
+            )
+            sleepSignal.finish()
+        }
+
+        do {
+            let coordinator = SnapshotRefreshCoordinator()
+            var probes = 0
+            var applied = false
+            let (probeStarted, probeSignal) = AsyncStream<Void>.makeStream()
+            var probeIter = probeStarted.makeAsyncIterator()
+            var probeCont: CheckedContinuation<RecoveryProbeOutcome, Never>?
+            let task = coordinator.startRecovery(
+                maxAttempts: 4,
+                defaultDelay: .seconds(10),
+                sleep: { _ in },
+                probe: {
+                    probes += 1
+                    return await withCheckedContinuation { cont in
+                        probeCont = cont
+                        probeSignal.yield(())
+                    }
+                },
+                onCompleted: { _ in
+                    applied = true
+                    return true
+                }
+            )!
+            _ = await probeIter.next()
+            coordinator.shutdown()
+            probeCont?.resume(returning: .completed(s1405Exported))
+            probeCont = nil
+            await task.value
+            precondition(probes == 1 && !applied && !coordinator.isRecovering)
+            probeSignal.finish()
+        }
+    }
+
+    @MainActor private static func verifyRetryBehavior(fixturePath: String) async throws {
+        let fixtureData = try Data(contentsOf: URL(fileURLWithPath: fixturePath))
+        let baseObject = try JSONSerialization.jsonObject(with: fixtureData) as! [String: Any]
+
+        func snapshotPayload(capturedAt: String, exported: Bool) throws -> (Data, NativeSnapshot) {
+            var dict = baseObject
+            dict["captured_at_utc"] = capturedAt
+            dict["audit"] = [
+                "snapshot_hash": "hash-\(capturedAt)-\(exported)",
+                "captured_at_utc": capturedAt,
+                "exported": exported,
+            ]
+            let data = try JSONSerialization.data(withJSONObject: dict)
+            return (data, try JSONDecoder().decode(NativeSnapshot.self, from: data))
+        }
+
+        let (_, s1400) = try snapshotPayload(capturedAt: "2026-01-08T14:00:00+00:00", exported: true)
+        let (data1405Exported, s1405Exported) = try snapshotPayload(capturedAt: "2026-01-08T14:05:00+00:00", exported: true)
+        let (_, s1405ReadOnly) = try snapshotPayload(capturedAt: "2026-01-08T14:05:00+00:00", exported: false)
+        let json1405Exported = String(decoding: data1405Exported, as: UTF8.self)
+
+        // 1. Política pura: clasificación de errores ambiguos, plan de reintento y resolución.
+        precondition(PresentationPolicy.isAmbiguousRefreshError(URLError(.timedOut)))
+        precondition(PresentationPolicy.isAmbiguousRefreshError(URLError(.networkConnectionLost)))
+        precondition(PresentationPolicy.isAmbiguousRefreshError(URLError(.cannotConnectToHost)))
+        precondition(!PresentationPolicy.isAmbiguousRefreshError(NexusAPIError.badURL))
+        precondition(!PresentationPolicy.isAmbiguousRefreshError(NexusAPIError.engineBusy(retryAfterSeconds: 10)))
+        precondition(PresentationPolicy.isAmbiguousRefreshError(NexusAPIError.snapshotTimedOut))
+        precondition(PresentationPolicy.isAmbiguousRefreshError(NexusAPIError.http(500)))
+        precondition(PresentationPolicy.isAmbiguousRefreshError(NexusAPIError.empty))
+        precondition(PresentationPolicy.isAmbiguousRefreshError(NexusAPIError.invalidSnapshot(field: "audit", reason: "inválido")))
+        precondition(!PresentationPolicy.canRetryRefresh(failure: nil, hasSnapshot: true, hasError: true))
+        precondition(!PresentationPolicy.canRetryRefresh(failure: nil, hasSnapshot: false, hasError: true))
+        precondition(PresentationPolicy.canRetryRefresh(failure: nil, hasSnapshot: false, hasError: false))
+        precondition(PresentationPolicy.canRetryRefresh(failure: .fullRefresh, hasSnapshot: true, hasError: true))
+
+        let attempt1 = AmbiguousRefreshAttempt(
+            attemptID: UUID(),
+            attemptStartedAt: PresentationPolicy.parseSnapshotDate("2026-01-08T14:04:00+00:00")!
+        )
+        precondition(PresentationPolicy.retryPlan(for: nil) == .read)
+        precondition(PresentationPolicy.retryPlan(for: .read) == .read)
+        precondition(PresentationPolicy.retryPlan(for: .fullRefresh) == .fullRefresh)
+        precondition(PresentationPolicy.retryPlan(for: .ambiguousFullRefresh(attempt1)) == .checkAmbiguousRefresh(attempt1))
+
+        switch PresentationPolicy.resolveAmbiguousRetry(
+            check: .completed(s1405Exported),
+            attempt: attempt1,
+            current: s1400,
+            baseline: s1400
+        ) {
+        case .applyRecovered(let snap): precondition(snap.capturedAtUtc == "2026-01-08T14:05:00+00:00")
+        default: preconditionFailure("Se esperaba aplicar la captura recuperada válida")
+        }
+        switch PresentationPolicy.resolveAmbiguousRetry(
+            check: .completed(s1405ReadOnly),
+            attempt: attempt1,
+            current: s1400,
+            baseline: s1400
+        ) {
+        case .rejectedRecoveredCapture: break
+        default: preconditionFailure("Una lectura ordinaria no puede aceptarse como captura recuperada")
+        }
+        switch PresentationPolicy.resolveAmbiguousRetry(
+            check: .stillRunning(retryAfter: .seconds(8)),
+            attempt: attempt1,
+            current: s1400,
+            baseline: s1400
+        ) {
+        case .keepWaiting(let delay): precondition(delay == .seconds(8))
+        default: preconditionFailure("Si sigue corriendo, el reintento debe seguir esperando sin nuevo POST")
+        }
+        switch PresentationPolicy.resolveAmbiguousRetry(
+            check: .inconclusive(errorMessage: "sin confirmación"),
+            attempt: attempt1,
+            current: s1400,
+            baseline: s1400
+        ) {
+        case .keepAmbiguous(let message): precondition(message == "sin confirmación")
+        default: preconditionFailure("Una comprobación inconclusa debe conservar la ambigüedad sin duplicar POST")
+        }
+
+        // 2. Flujo con APIClient + SnapshotRefreshCoordinator:
+        //    cada tipo de fallo usa la ruta correcta y un timeout ambiguo no duplica escrituras.
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [BusyResponseFixture.self]
+        let clientSleeps = SleepRecorder()
+        let client = NexusAPIClient(configuration: config) { duration in
+            try clientSleeps.record(duration)
+        }
+
+        // 2a. Tras fallo de lectura (incluso sin captura en pantalla): reintentar solo hace GET /api/native.
+        do {
+            let coordinator = SnapshotRefreshCoordinator()
+            var visible: NativeSnapshot? = nil
+            var lastFailure: FailedRefreshKind? = .read
+            BusyResponseFixture.reset(queue: [.http(200, json1405Exported, [:])])
+            switch PresentationPolicy.retryPlan(for: lastFailure) {
+            case .read:
+                let task = coordinator.request(persist: false) { persist in
+                    precondition(!persist)
+                    if let snap = try? await client.fetchNative(persist: false) {
+                        visible = snap
+                        lastFailure = nil
+                    }
+                }
+                await task?.value
+            default:
+                preconditionFailure("Un fallo de lectura debe reintentar con lectura")
+            }
+            precondition(visible?.capturedAtUtc == "2026-01-08T14:05:00+00:00" && lastFailure == nil)
+            precondition(BusyResponseFixture.requests == ["GET /api/native"])
+        }
+
+        // 2b. Tras rechazo previo al cálculo (503 snapshot_busy): reintentar hace POST /api/native/refresh.
+        do {
+            let coordinator = SnapshotRefreshCoordinator()
+            var visible: NativeSnapshot? = s1400
+            var lastFailure: FailedRefreshKind? = .fullRefresh
+            let newAttempt = UUID()
+            BusyResponseFixture.reset(queue: [.http(200, json1405Exported, [:])])
+            switch PresentationPolicy.retryPlan(for: lastFailure) {
+            case .fullRefresh:
+                let task = coordinator.request(persist: true) { persist in
+                    precondition(persist)
+                    if let snap = try? await client.fetchNative(persist: true, attemptID: newAttempt) {
+                        visible = snap
+                        lastFailure = nil
+                    }
+                }
+                await task?.value
+            default:
+                preconditionFailure("Un fallo completo definitivo debe reintentar con refresco completo")
+            }
+            precondition(visible?.capturedAtUtc == "2026-01-08T14:05:00+00:00" && lastFailure == nil)
+            precondition(BusyResponseFixture.requests == ["POST /api/native/refresh?attempt_id=\(newAttempt.uuidString)"])
+        }
+
+        // 2c. Timeout ambiguo donde el motor ya guardó el intento: recupera por /latest sin lanzar otro POST.
+        do {
+            let coordinator = SnapshotRefreshCoordinator()
+            var visible: NativeSnapshot = s1400
+            var lastFailure: FailedRefreshKind? = .ambiguousFullRefresh(attempt1)
+            let idHeader = ["X-Nexus-Refresh-Id": attempt1.attemptID.uuidString]
+            BusyResponseFixture.reset(queue: [.http(200, json1405Exported, idHeader)])
+
+            if case .checkAmbiguousRefresh(let attempt) = PresentationPolicy.retryPlan(for: lastFailure) {
+                let task = coordinator.runRetry(tracksAsPersistent: true, enqueuePersistentIfReading: false) {
+                    let result = try! await client.fetchCompletedRefresh(attemptID: attempt.attemptID)
+                    let check = PresentationPolicy.ambiguousAttemptCheck(for: result)
+                    switch PresentationPolicy.resolveAmbiguousRetry(
+                        check: check, attempt: attempt, current: visible, baseline: s1400
+                    ) {
+                    case .applyRecovered(let snap):
+                        visible = snap
+                        lastFailure = nil
+                    default:
+                        preconditionFailure("Debe aplicar la captura guardada sin lanzar otro POST")
+                    }
+                }
+                await task?.value
+            } else {
+                preconditionFailure("El timeout ambiguo debe comprobarse antes de lanzar otro POST")
+            }
+            precondition(visible.capturedAtUtc == "2026-01-08T14:05:00+00:00" && lastFailure == nil)
+            precondition(BusyResponseFixture.requests == ["GET /api/native/refresh/latest?attempt_id=\(attempt1.attemptID.uuidString)"])
+        }
+
+        // 2d. Timeout ambiguo donde el motor sigue guardando (503): no lanza POST y reanuda espera con Retry-After.
+        do {
+            let coordinator = SnapshotRefreshCoordinator()
+            var visible: NativeSnapshot = s1400
+            var lastFailure: FailedRefreshKind? = .ambiguousFullRefresh(attempt1)
+            let recoverySleeps = SleepRecorder()
+            let id = attempt1.attemptID.uuidString
+            BusyResponseFixture.reset(queue: [
+                .http(503, #"{"error":"snapshot_busy","retry_after_seconds":8}"#, ["Retry-After": "8", "X-Nexus-Refresh-Id": id]),
+                .http(200, json1405Exported, ["X-Nexus-Refresh-Id": id]),
+            ])
+
+            var recoveryTask: Task<Void, Never>?
+            let retryTask = coordinator.runRetry(tracksAsPersistent: true, enqueuePersistentIfReading: false) {
+                let result = try! await client.fetchCompletedRefresh(attemptID: attempt1.attemptID)
+                let check = PresentationPolicy.ambiguousAttemptCheck(for: result)
+                switch PresentationPolicy.resolveAmbiguousRetry(
+                    check: check, attempt: attempt1, current: visible, baseline: s1400
+                ) {
+                case .keepWaiting(let delay):
+                    recoveryTask = coordinator.startRecovery(
+                        maxAttempts: 2,
+                        defaultDelay: .seconds(10),
+                        initialDelay: delay,
+                        sleep: { try recoverySleeps.record($0) },
+                        probe: {
+                            switch try! await client.fetchCompletedRefresh(attemptID: attempt1.attemptID) {
+                            case .completed(let snap): return .completed(snap)
+                            case .stillRunning(let sec): return .stillRunning(retryAfter: .seconds(sec))
+                            case .resultUnavailable, .unverified: return .noneAvailable
+                            }
+                        },
+                        onCompleted: { candidate in
+                            guard PresentationPolicy.shouldApply(new: candidate, current: visible, baseline: s1400) else {
+                                return false
+                            }
+                            visible = candidate
+                            lastFailure = nil
+                            return true
+                        }
+                    )
+                default:
+                    preconditionFailure("Ante 503 del mismo intento debe seguir esperando sin lanzar nuevo POST")
+                }
+            }
+            await retryTask?.value
+            await recoveryTask?.value
+            precondition(visible.capturedAtUtc == "2026-01-08T14:05:00+00:00" && lastFailure == nil)
+            precondition(recoverySleeps.durations == [.seconds(8)])
+            precondition(BusyResponseFixture.requests == [
+                "GET /api/native/refresh/latest?attempt_id=\(id)",
+                "GET /api/native/refresh/latest?attempt_id=\(id)",
+            ])
+        }
+
+        // 2e. Ausencia en memoria, cabeceras ausentes y respuestas de otro intento:
+        // ninguna permite repetir el POST ni sustituir la captura visible.
+        let id = attempt1.attemptID.uuidString
+        let inconclusiveReplies: [BusyResponseFixture.Reply] = [
+            .http(204, "", ["X-Nexus-Refresh-Id": id]),
+            .http(204, "", [:]),
+            .http(200, json1405Exported, [:]),
+            .http(200, json1405Exported, ["X-Nexus-Refresh-Id": UUID().uuidString]),
+            .http(503, #"{"error":"snapshot_busy"}"#, [:]),
+        ]
+        for reply in inconclusiveReplies {
+            let coordinator = SnapshotRefreshCoordinator()
+            var unknown = false
+            BusyResponseFixture.reset(queue: [reply])
+
+            let retryTask = coordinator.runRetry(tracksAsPersistent: true, enqueuePersistentIfReading: false) {
+                let result = try! await client.fetchCompletedRefresh(attemptID: attempt1.attemptID)
+                let check = PresentationPolicy.ambiguousAttemptCheck(for: result)
+                switch PresentationPolicy.resolveAmbiguousRetry(
+                    check: check, attempt: attempt1, current: s1400, baseline: s1400
+                ) {
+                case .keepAmbiguous(let message):
+                    unknown = message.contains("No se ha iniciado otra")
+                default:
+                    preconditionFailure("Una confirmación inconclusa no habilita otro POST")
+                }
+            }
+            await retryTask?.value
+            precondition(unknown)
+            precondition(BusyResponseFixture.requests == ["GET /api/native/refresh/latest?attempt_id=\(id)"])
+        }
+
+        // 2f. Comprobación inconclusa (error HTTP 500): no lanza POST y mantiene el intento ambiguo.
+        do {
+            let coordinator = SnapshotRefreshCoordinator()
+            var lastFailure: FailedRefreshKind? = .ambiguousFullRefresh(attempt1)
+            var errorText: String? = nil
+            let id = attempt1.attemptID.uuidString
+            BusyResponseFixture.reset(queue: [.http(500, #"{"detail":"fallo"}"#, [:])])
+
+            let retryTask = coordinator.runRetry(tracksAsPersistent: true, enqueuePersistentIfReading: false) {
+                let check: AmbiguousAttemptCheck
+                do {
+                    _ = try await client.fetchCompletedRefresh(attemptID: attempt1.attemptID)
+                    preconditionFailure("Debió fallar con HTTP 500")
+                } catch {
+                    check = .inconclusive(errorMessage: error.localizedDescription)
+                }
+                switch PresentationPolicy.resolveAmbiguousRetry(
+                    check: check, attempt: attempt1, current: s1400, baseline: s1400
+                ) {
+                case .keepAmbiguous(let message):
+                    lastFailure = .ambiguousFullRefresh(attempt1)
+                    errorText = message
+                default:
+                    preconditionFailure("Una comprobación fallida no debe lanzar otro POST")
+                }
+            }
+            await retryTask?.value
+            precondition(lastFailure == .ambiguousFullRefresh(attempt1))
+            precondition(errorText == "API HTTP 500")
+            precondition(BusyResponseFixture.requests == ["GET /api/native/refresh/latest?attempt_id=\(id)"])
+        }
+
+        // 3. Doble clic en Reintentar se agrupa en un solo vuelo y shutdown() cancela y bloquea nuevos reintentos.
+        do {
+            let coordinator = SnapshotRefreshCoordinator()
+            let (started, signal) = AsyncStream<Void>.makeStream()
+            var iter = started.makeAsyncIterator()
+            var finish: CheckedContinuation<Void, Never>?
+            var runs = 0
+
+            let first = coordinator.runRetry(tracksAsPersistent: true, enqueuePersistentIfReading: false) {
+                runs += 1
+                await withCheckedContinuation { cont in
+                    finish = cont
+                    signal.yield(())
+                }
+            }!
+            _ = await iter.next()
+            let duplicate = coordinator.runRetry(tracksAsPersistent: true, enqueuePersistentIfReading: false) {
+                runs += 1
+            }!
+            precondition(first == duplicate)
+            finish?.resume()
+            finish = nil
+            await first.value
+            await duplicate.value
+            precondition(runs == 1)
+
+            coordinator.shutdown()
+            precondition(
+                coordinator.runRetry(tracksAsPersistent: true, enqueuePersistentIfReading: false) {
+                    runs += 1
+                } == nil
+            )
+            precondition(runs == 1)
+            signal.finish()
+        }
+    }
+
+    private static func verifyLoopbackRefusal() async throws {
+        // Pedir un puerto efímero y soltarlo antes de probar el error real
+        // de CFNetwork; un socket enlazado sin listen puede dar timeout.
+        func releasedPort() throws -> UInt16 {
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { throw POSIXError(.EIO) }
+            defer { close(fd) }
+            var address = sockaddr_in()
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            address.sin_len = UInt8(length)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_addr.s_addr = inet_addr("127.0.0.1")
+            let bound = withUnsafePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) }
+            }
+            guard bound == 0 else { throw POSIXError(.EIO) }
+            let named = withUnsafeMutablePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+            }
+            guard named == 0 else { throw POSIXError(.EIO) }
+            return UInt16(bigEndian: address.sin_port)
+        }
+        let port = try releasedPort()
+        let client = NexusAPIClient(baseURL: URL(string: "http://127.0.0.1:\(port)")!)
+        let probe = await client.probeEngine()
+        guard probe == .connectionRefused else {
+            throw NexusAPIError.engineUnavailable("CFNetwork no reconoció la conexión local rehusada: \(probe)")
+        }
+    }
+
+    private static func verifyParentLoss() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nexus-engine-parent-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try """
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from pathlib import Path
+        from time import monotonic
+        def run(module, **kwargs):
+            with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as server:
+                server.timeout = 0.1
+                ready = Path("child-port.tmp")
+                ready.write_text(str(server.server_port))
+                ready.replace("child-port")
+                deadline = monotonic() + 12
+                while monotonic() < deadline:
+                    server.handle_request()
+        """.write(to: root.appendingPathComponent("uvicorn.py"), atomically: true, encoding: .utf8)
+
+        let parent = Process()
+        parent.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
+        parent.arguments = ["--engine-parent-fixture", root.path]
+        try parent.run()
+        defer {
+            if parent.isRunning { parent.terminate(); parent.waitUntilExit() }
+        }
+        let ready = root.appendingPathComponent("child-port")
+        let clock = ContinuousClock()
+        let startDeadline = clock.now + .seconds(5)
+        var port: UInt16?
+        while parent.isRunning, clock.now < startDeadline {
+            if let data = try? String(contentsOf: ready, encoding: .utf8), let announced = UInt16(data) {
+                port = announced
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard let port else { throw NexusAPIError.engineUnavailable("El hijo del lanzador Swift no anunció su puerto.") }
+        let client = NexusAPIClient(baseURL: URL(string: "http://127.0.0.1:\(port)")!)
+        guard await client.probeEngine() == .incompatibleService else {
+            throw NexusAPIError.engineUnavailable("El hijo no respondió antes de la prueba de cierre.")
+        }
+        // Señal exclusivamente al Process de prueba recién creado por este test.
+        guard parent.isRunning, kill(parent.processIdentifier, SIGKILL) == 0 else {
+            throw NexusAPIError.engineUnavailable("No se pudo finalizar el lanzador de prueba.")
+        }
+        parent.waitUntilExit()
+        let exitDeadline = clock.now + .seconds(8)
+        while clock.now < exitDeadline {
+            if await client.probeEngine() == .connectionRefused {
+                print("Ciclo del motor: el hijo liberó el puerto temporal tras el cierre forzado de su padre Swift.")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw NexusAPIError.engineUnavailable("El hijo siguió escuchando tras la muerte de su padre Swift.")
+    }
+}
+
+private final class EngineProbeFixture: URLProtocol {
+    enum Reply { case http(Int, String), failure(Error) }
+
+    private static let lock = NSLock()
+    private static var reply: Reply = .http(404, "")
+    private static var recorded: [String] = []
+
+    static var requests: [String] { lock.withLock { recorded } }
+    static func reset(to next: Reply) {
+        lock.withLock {
+            reply = next
+            recorded.removeAll()
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        let reply = Self.lock.withLock {
+            Self.recorded.append("\(request.httpMethod ?? "GET") \(url.path)")
+            return url.path == "/api/health" ? Self.reply : .http(200, "{}")
+        }
+        switch reply {
+        case .failure(let error):
+            client?.urlProtocol(self, didFailWithError: error)
+        case .http(let status, let body):
+            let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
+private final class SleepRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [Duration] = []
+    private var cancel = false
+
+    var durations: [Duration] { lock.withLock { recorded } }
+
+    func reset(failWithCancellation: Bool = false) {
+        lock.withLock {
+            recorded.removeAll()
+            cancel = failWithCancellation
+        }
+    }
+
+    func record(_ duration: Duration) throws {
+        let shouldCancel = lock.withLock {
+            recorded.append(duration)
+            return cancel
+        }
+        if shouldCancel { throw CancellationError() }
+    }
+}
+
+private final class BusyResponseFixture: URLProtocol {
+    enum Reply { case http(Int, String, [String: String]) }
+
+    private static let lock = NSLock()
+    private static var queue: [Reply] = []
+    private static var recorded: [String] = []
+
+    static var requests: [String] { lock.withLock { recorded } }
+
+    static func reset(queue next: [Reply]) {
+        lock.withLock {
+            queue = next
+            recorded.removeAll()
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        let nextReply = Self.lock.withLock { () -> Reply in
+            Self.recorded.append("\(request.httpMethod ?? "GET") \(url.path)" + (url.query.map { "?\($0)" } ?? ""))
+            if Self.queue.isEmpty {
+                return .http(500, "{}", [:])
+            }
+            return Self.queue.removeFirst()
+        }
+        switch nextReply {
+        case .http(let status, let body, let headers):
+            let response = HTTPURLResponse(
+                url: url,
+                statusCode: status,
+                httpVersion: "HTTP/1.1",
+                headerFields: headers
+            )!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    override func stopLoading() {}
 }
