@@ -17,38 +17,65 @@ final class SnapshotRefreshCoordinator {
 
     private var flight: Task<Void, Never>?
     private var activeIsPersistent = false
+    private var activeIsAutomatic = false
     private var pendingPersistent = false
+    private var pendingPersistentIsAutomatic = false
     private var recoveryTask: Task<Void, Never>?
     private var recoveryGeneration: UInt64 = 0
     private var stopped = false
 
     var isRecovering: Bool { recoveryTask != nil }
+    var isAutomaticFullRefreshInFlight: Bool { flight != nil && activeIsPersistent && activeIsAutomatic }
 
     func request(
         persist: Bool,
         automatic: Bool = false,
         perform: @escaping @MainActor (Bool) async -> Void
     ) -> Task<Void, Never>? {
-        guard !stopped, !(automatic && isRecovering) else { return nil }
+        request(persist: persist, automatic: automatic) { mode, _ in
+            await perform(mode)
+        }
+    }
+
+    func request(
+        persist: Bool,
+        automatic: Bool = false,
+        perform: @escaping @MainActor (Bool, Bool) async -> Void
+    ) -> Task<Void, Never>? {
+        guard !stopped, !(automatic && isRecovering),
+              !(persist && !automatic && isAutomaticFullRefreshInFlight) else { return nil }
         cancelRecovery()
         if let flight {
-            if persist && !activeIsPersistent { pendingPersistent = true }
+            if persist && !activeIsPersistent {
+                if !pendingPersistent {
+                    pendingPersistent = true
+                    pendingPersistentIsAutomatic = automatic
+                } else if !automatic {
+                    pendingPersistentIsAutomatic = false
+                }
+            }
             return flight
         }
 
         activeIsPersistent = persist
+        activeIsAutomatic = automatic
         let task = Task { @MainActor in
             defer {
                 flight = nil
                 activeIsPersistent = false
+                activeIsAutomatic = false
                 pendingPersistent = false
+                pendingPersistentIsAutomatic = false
             }
             guard !Task.isCancelled else { return }
-            await perform(persist)
+            await perform(persist, automatic)
             if pendingPersistent && !Task.isCancelled {
+                let nextAutomatic = pendingPersistentIsAutomatic
                 pendingPersistent = false
+                pendingPersistentIsAutomatic = false
                 activeIsPersistent = true
-                await perform(true)
+                activeIsAutomatic = nextAutomatic
+                await perform(true, nextAutomatic)
             }
         }
         flight = task
@@ -72,10 +99,12 @@ final class SnapshotRefreshCoordinator {
         }
 
         activeIsPersistent = tracksAsPersistent
+        activeIsAutomatic = false
         let task = Task { @MainActor in
             defer {
                 flight = nil
                 activeIsPersistent = false
+                activeIsAutomatic = false
                 pendingPersistent = false
             }
             guard !Task.isCancelled else { return }

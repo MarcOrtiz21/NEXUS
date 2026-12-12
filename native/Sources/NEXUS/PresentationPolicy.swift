@@ -220,6 +220,231 @@ enum PresentationPolicy {
             return "El puerto 8765 está ocupado por un motor externo con código desactualizado. La app no detiene procesos ajenos; ciérralo manualmente y reintenta."
         }
     }
+
+    /// Etiqueta corta de frescura; nunca marca «Al día» si alguna capa sigue sin confirmar.
+    static func freshnessSummaryLabel(statuses: [String]) -> String? {
+        let normalized = statuses.map { $0.uppercased() }
+        if normalized.contains(where: { $0 == "MISSING" || $0 == "ERROR" }) { return "Huecos" }
+        if normalized.contains("STALE") { return "Caducado" }
+        if normalized.contains("UNKNOWN") { return "Sin confirmar" }
+        if normalized.contains("OK") { return "Al día" }
+        return nil
+    }
+
+    /// Decide si conviene actualizar al arrancar o tras reposo respetando la vigencia
+    /// por sesión (un sábado con el cierre del viernes OK no está atrasado).
+    static func isSnapshotBehind(_ snapshot: NativeSnapshot?, refreshIntervalSeconds: Double) -> Bool {
+        guard let layers = snapshot?.freshness?.layers, !layers.isEmpty else { return snapshot == nil }
+        return layers
+            .filter { $0.key == "market" || $0.key == "macro" }
+            .contains { layer in
+                let status = (layer.status ?? "").uppercased()
+                if status == "OK" { return false }
+                if status == "STALE" || status == "MISSING" || status == "ERROR" || status == "UNKNOWN" {
+                    return true
+                }
+                guard let age = layer.ageSeconds else { return true }
+                return age > refreshIntervalSeconds
+            }
+    }
+
+    /// Modo visual de lectura no vigente (#30), dirigido únicamente por `decision.actionable`
+    /// del motor (sin crear una segunda regla de negocio en la interfaz).
+    static func staleReadingPresentation(
+        for snapshot: NativeSnapshot?,
+        isRefreshing: Bool
+    ) -> StaleReadingPresentation {
+        guard snapshot?.decision?.actionable == false else {
+            return StaleReadingPresentation(
+                isActive: false,
+                bannerText: "",
+                showsConditionalAllocation: true,
+                cardOpacity: 1.0,
+                showsProgress: false
+            )
+        }
+        let dateLabel = shortObservationDate(snapshot?.decision?.staleSince)
+        let bannerText: String
+        if let dateLabel {
+            bannerText = isRefreshing
+                ? "Datos del \(dateLabel) · actualizando…"
+                : "Datos del \(dateLabel) · lectura caducada, sin permiso operativo"
+        } else {
+            let reason = snapshot?.decision?.operationalPauseReason ?? "Datos críticos incompletos"
+            bannerText = isRefreshing
+                ? "\(reason) · actualizando…"
+                : "\(reason) · sin permiso operativo"
+        }
+        return StaleReadingPresentation(
+            isActive: true,
+            bannerText: bannerText,
+            showsConditionalAllocation: false,
+            cardOpacity: 0.62,
+            showsProgress: isRefreshing
+        )
+    }
+
+    /// Mantiene visible cualquier bloqueo de calendario/riesgo en Resumen, pero evita
+    /// duplicar el aviso cuando el banner superior solo informa de datos caducados
+    /// (en Resumen ya se muestra la franja específica sobre la tarjeta atenuada).
+    static func shouldShowTopBlockBanner(_ banner: BlockBanner?, isOverview: Bool) -> Bool {
+        guard let banner else { return false }
+        if isOverview && banner.severity?.uppercased() == "STALE" {
+            return false
+        }
+        return true
+    }
+
+    static let forwardPEMaxAgeDays = 45
+
+    static func parseObservationDateUTC(_ raw: String?) -> Date? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 10 else { return nil }
+        let prefix = String(trimmed.prefix(10))
+        let parts = prefix.split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]),
+              let month = Int(parts[1]), (1...12).contains(month),
+              let day = Int(parts[2]), (1...31).contains(day) else {
+            return nil
+        }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let comps = DateComponents(year: year, month: month, day: day)
+        guard let parsed = cal.date(from: comps) else { return nil }
+        let check = cal.dateComponents([.year, .month, .day], from: parsed)
+        guard check.year == year, check.month == month, check.day == day else { return nil }
+        return parsed
+    }
+
+    static func observationAgeDays(from rawAsOf: String?, referenceDate: Date) -> Int? {
+        guard let obsDate = parseObservationDateUTC(rawAsOf) else { return nil }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let refDay = cal.startOfDay(for: referenceDate)
+        return cal.dateComponents([.day], from: obsDate, to: refDay).day
+    }
+
+    /// Fecha y antigüedad visibles del PER forward (#22): > 45 días se señala como caducado.
+    static func forwardPECaption(
+        value: Double?,
+        asOf: String?,
+        status: String?,
+        referenceDate: Date?
+    ) -> ForwardPECaption? {
+        let normalizedStatus = status?.uppercased()
+        if normalizedStatus == "INVALID" {
+            return ForwardPECaption(text: "Dato inválido o fecha futura descartada", isStale: true)
+        }
+        guard value != nil else { return nil }
+        if let asOf, let shortDate = shortObservationDate(asOf) {
+            if let referenceDate, let ageDays = observationAgeDays(from: asOf, referenceDate: referenceDate) {
+                if ageDays < 0 {
+                    return ForwardPECaption(text: "Fecha futura (\(shortDate)) descartada", isStale: true)
+                }
+                if ageDays > forwardPEMaxAgeDays {
+                    return ForwardPECaption(text: "Caducado · obs. \(shortDate) (\(ageDays) d)", isStale: true)
+                }
+                if ageDays == 0 {
+                    return ForwardPECaption(text: "Obs. \(shortDate) (hoy)", isStale: false)
+                }
+                return ForwardPECaption(text: "Obs. \(shortDate) (\(ageDays) d)", isStale: false)
+            }
+            if normalizedStatus == "STALE" {
+                return ForwardPECaption(text: "Caducado · obs. \(shortDate)", isStale: true)
+            }
+            return ForwardPECaption(text: "Obs. \(shortDate)", isStale: false)
+        }
+        if normalizedStatus == "STALE" {
+            return ForwardPECaption(text: "Caducado · fecha sin confirmar", isStale: true)
+        }
+        return ForwardPECaption(text: "Solo referencia · fecha de observación sin confirmar", isStale: false)
+    }
+
+    /// Representación explícita de M2 China (#4): si la serie está discontinuada no muestra un dato obsoleto.
+    static func chinaM2Display(value: Double?, status: String?, asOf: String?) -> MacroValueDisplay {
+        let normalizedStatus = status?.uppercased()
+        if normalizedStatus == "DISCONTINUED" {
+            let caption: String
+            if let asOf, let shortDate = shortObservationDate(asOf) {
+                let year = asOf.prefix(4)
+                caption = "M2 China: última obs. \(shortDate) \(year) · sin fuente vigente."
+            } else {
+                caption = "M2 China: sin fuente oficial vigente."
+            }
+            return MacroValueDisplay(value: "Sin fuente vigente", caption: caption, isAlert: false)
+        }
+        if normalizedStatus == "INVALID" {
+            return MacroValueDisplay(value: "Sin dato válido", caption: "M2 China: observación inválida descartada.", isAlert: true)
+        }
+        if let value {
+            return MacroValueDisplay(value: String(format: "%.1f%%", value), caption: nil, isAlert: false)
+        }
+        return MacroValueDisplay(value: "—", caption: nil, isAlert: false)
+    }
+
+    /// Nota trazable de la curva 10Y–2Y en FRED DGS10–DGS2 (#23).
+    static func yieldCurveCaption(
+        value: Double?,
+        asOf: String?,
+        status: String?,
+        us2yAsOf: String?
+    ) -> String? {
+        let normalizedStatus = status?.uppercased()
+        if value != nil, let asOf, let shortDate = shortObservationDate(asOf) {
+            return "Curva FRED DGS10–DGS2 · obs. \(shortDate)."
+        }
+        if value == nil {
+            if normalizedStatus == "DISCONTINUED" {
+                if let asOf, let shortDate = shortObservationDate(asOf) {
+                    return "Curva 10Y–2Y caducada (última obs. \(shortDate))."
+                }
+                return "Curva 10Y–2Y caducada en FRED."
+            }
+            if normalizedStatus == "INVALID" {
+                return "Curva 10Y–2Y descartada por fecha inválida en FRED."
+            }
+            if us2yAsOf != nil {
+                return "Curva 10Y–2Y sin dato: DGS10 y DGS2 sin sesión común en FRED."
+            }
+        }
+        return nil
+    }
+
+    static func shortObservationDate(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 10 else { return nil }
+        let prefix = String(trimmed.prefix(10))
+        let parts = prefix.split(separator: "-")
+        guard parts.count == 3,
+              let month = Int(parts[1]), (1...12).contains(month),
+              let day = Int(parts[2]), (1...31).contains(day) else {
+            return nil
+        }
+        let months = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+        return "\(day) \(months[month - 1])"
+    }
+}
+
+struct ForwardPECaption: Equatable {
+    let text: String
+    let isStale: Bool
+}
+
+struct MacroValueDisplay: Equatable {
+    let value: String
+    let caption: String?
+    let isAlert: Bool
+}
+
+struct StaleReadingPresentation: Equatable {
+    let isActive: Bool
+    let bannerText: String
+    let showsConditionalAllocation: Bool
+    let cardOpacity: Double
+    let showsProgress: Bool
 }
 
 enum ForeignEngineRejectionReason: Equatable {

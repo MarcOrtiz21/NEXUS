@@ -20,6 +20,7 @@ from decision_intelligence import (
     compact_rotation_themes,
     data_quality_summary,
     detect_market_anomalies,
+    format_obs_date,
     freshness_layers,
     fx_gold_operational_alignment,
     prior_history_row,
@@ -48,6 +49,7 @@ from history_view import (
     load_history_period,
     summarize_history,
 )
+from market_calendar import UNVERIFIED_MARKET_LABEL, UNVERIFIED_MARKET_REASON, assess_market_staleness, parse_utc_timestamp
 from paper_trading import summarize_paper_trading
 from risk_filters.calendar import build_calendar_context, fx_gold_upcoming_events
 from risk_filters.news_feed import fx_gold_headlines
@@ -70,12 +72,46 @@ def _seconds_until(iso_ts: str | None) -> int | None:
 
 
 def _block_banner(calendar: Dict[str, Any], status: str, decision: Dict[str, Any]) -> Dict[str, Any] | None:
-    """Banner accionable cuando hay bloqueo / pausa operativa."""
+    """Banner accionable cuando hay bloqueo, pausa operativa o datos caducados."""
     should_block = bool(calendar.get("should_block_signals") or calendar.get("should_block"))
     pause = decision.get("operational_pause_reason")
+    actionable = decision.get("actionable") is not False
+    stale_since = decision.get("stale_since")
     next_event = calendar.get("next_event") or {}
-    if not should_block and not pause and str(status).upper() != "BLOCKED":
+    if not should_block and not pause and str(status).upper() != "BLOCKED" and actionable:
         return None
+
+    # Solo datos caducados o incompletos (sin evento de calendario activo):
+    # no fabricar un «Evento macro» ni un bloqueo de calendario inexistente.
+    if not should_block and not actionable:
+        obs_label = format_obs_date(str(stale_since)) if stale_since else None
+        title = (
+            f"Datos del {obs_label} — lectura caducada"
+            if obs_label
+            else f"{pause or 'Datos incompletos'} — sin permiso operativo"
+        )
+        guidance = (
+            pause
+            or (
+                f"Última sesión disponible: {obs_label}. Se conserva la lectura como referencia sin autorizar entradas."
+                if obs_label
+                else "Faltan datos críticos para emitir una instrucción vigente. Actualiza para reevaluar."
+            )
+        )
+        return {
+            "severity": "STALE",
+            "title": title,
+            "guidance": guidance,
+            "status": status,
+            "block_hours": None,
+            "event_title": None,
+            "event_at": None,
+            "countdown_seconds": None,
+            "action_hint": decision.get("operational_action") or decision.get("action"),
+            "estimated": False,
+            "time_quality": None,
+            "source": "freshness",
+        }
 
     event_title = next_event.get("title") or "Evento macro"
     event_when = (
@@ -122,22 +158,27 @@ def _block_banner(calendar: Dict[str, Any], status: str, decision: Dict[str, Any
     }
 
 
-def _status_chip(status: str, calendar: Dict[str, Any]) -> Dict[str, Any]:
+def _status_chip(status: str, calendar: Dict[str, Any], decision: Dict[str, Any] | None = None) -> Dict[str, Any]:
     """Chip único: estado motor + macro si aplica."""
     should_block = bool(calendar.get("should_block_signals") or calendar.get("should_block"))
     hours = calendar.get("block_hours")
+    decision = decision or {}
+    stale_since = decision.get("stale_since")
+    actionable = decision.get("actionable") is not False
     label = str(status or "—")
     if should_block and hours:
         label = f"{status} · Bloqueo {hours}h"
     elif should_block:
         label = f"{status} · Macro"
+    elif not actionable and stale_since:
+        label = f"{status} · Datos caducados"
     tone = "neutral"
     upper = str(status).upper()
     if upper == "HEALTHY" and not should_block:
         tone = "good"
     elif upper in {"BLOCKED", "PANIC"} or should_block:
         tone = "bad"
-    elif upper == "CAUTION":
+    elif upper == "CAUTION" or (not actionable and stale_since):
         tone = "warn"
     return {"label": label, "tone": tone, "status": status, "macro_block": should_block}
 
@@ -172,10 +213,32 @@ def _gold_capture_context(events: list[dict[str, Any]]) -> dict[str, Any]:
     return {}
 
 
-def build_native_snapshot(*, export: bool = False) -> Dict[str, Any]:
-    raw = build_snapshot(use_news=True, export=export)
+def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> Dict[str, Any]:
+    raw = (
+        build_snapshot(use_news=True, export=export, automatic=True)
+        if automatic
+        else build_snapshot(use_news=True, export=export)
+    )
     data = raw["data"]
-    decision = raw["decision_dict"]
+    decision = dict(raw.get("decision_dict") or {})
+    freshness_reason = None
+    if not isinstance(decision.get("actionable"), bool):
+        staleness = assess_market_staleness(data, now=parse_utc_timestamp(raw.get("captured_at_utc")))
+        freshness_reason = staleness["reason"]
+        decision["actionable"] = freshness_reason is None and not bool(decision.get("missing_inputs"))
+        if staleness["is_stale"] and not decision.get("stale_since"):
+            decision["stale_since"] = staleness["stale_since"]
+        else:
+            decision.setdefault("stale_since", None)
+    else:
+        decision.setdefault("stale_since", None)
+    if decision["actionable"] is False and not decision.get("operational_pause_reason"):
+        obs_label = format_obs_date(str(decision["stale_since"])) if decision.get("stale_since") else None
+        decision["operational_pause_reason"] = (
+            f"Datos de mercado caducados (desde {obs_label})"
+            if obs_label
+            else UNVERIFIED_MARKET_LABEL if freshness_reason == UNVERIFIED_MARKET_REASON else "Datos críticos incompletos"
+        )
     news_items = raw.get("news_items") or []
     calendar = raw.get("calendar") or {}
     events_detail = calendar.get("events_detail") or []
@@ -317,7 +380,7 @@ def build_native_snapshot(*, export: bool = False) -> Dict[str, Any]:
         },
         "status": raw.get("status_value"),
         "alerts": (raw.get("alerts") or [])[:16],
-        "status_chip": _status_chip(str(raw.get("status_value")), calendar),
+        "status_chip": _status_chip(str(raw.get("status_value")), calendar, decision),
         "block_banner": _block_banner(calendar, str(raw.get("status_value")), decision),
         "decision": decision,
         "intelligence": {

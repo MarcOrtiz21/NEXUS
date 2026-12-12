@@ -61,6 +61,8 @@ def build_decision_snapshot(
         "macro_action": decision.macro_action,
         "operational_action": decision.operational_action,
         "operational_pause_reason": decision.operational_pause_reason,
+        "actionable": getattr(decision, "actionable", True) is not False,
+        "stale_since": getattr(decision, "stale_since", None),
         "market_status": market_status,
         "score": decision.score,
         "confidence": decision.confidence,
@@ -125,11 +127,12 @@ def export_decision_snapshot(
             writer.writerow(row)
 
     paper_result = None
-    try:
-        from paper_trading import update_paper_portfolio
-        paper_result = update_paper_portfolio(decision, snapshot["prices"])
-    except Exception as exc:
-        logging.exception("No se pudo actualizar paper trading: %s", exc)
+    if snapshot["actionable"]:
+        try:
+            from paper_trading import update_paper_portfolio
+            paper_result = update_paper_portfolio(decision, snapshot["prices"])
+        except Exception as exc:
+            logging.exception("No se pudo actualizar paper trading: %s", exc)
 
     result = {"jsonl": str(jsonl_path), "csv": str(csv_path)}
     if paper_result:

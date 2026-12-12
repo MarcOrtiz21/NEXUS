@@ -12,13 +12,14 @@ import numpy as np
 import requests
 import logging
 import json
+import math
 import os
 import signal
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, Any
 from itertools import combinations
@@ -51,6 +52,15 @@ from cftc_positioning import (
 from gold_demand import fetch_official_gold_demand
 from gld_holdings import GLD_SOURCE, fetch_gld_holdings, holdings_data_fields, summarize_gld_holdings
 from gold_revisions import fetch_gold_revision_diagnostics
+from market_calendar import (
+    US_EQUITY_CORE_KEYS,
+    USEquityCalendar,
+    evaluate_ttl_series_freshness,
+    evaluate_us_equity_freshness,
+    parse_observation_date,
+    parse_utc_timestamp,
+    to_utc,
+)
 from rotation_catalog import ROTATION_COMPANY_TICKERS
 
 logging.basicConfig(
@@ -77,10 +87,21 @@ ROTATION_ASSETS = [
 # Par principal de divisas para bloque FX.
 FOREX_TICKERS = {"EURUSD": "EURUSD=X"}
 
+# Margen adicional sobre el intervalo configurado para cubrir red y procesado (#5).
+FAST_MARKET_TTL_GRACE_SECONDS = 90
+
+# Series regidas por el calendario de bolsa estadounidense (NYSE/NASDAQ).
+# Quedan excluidas divisas (Forex/UUP), oro (GLD/GC=F), tipos (^TNX), globales y macro.
+US_EQUITY_SESSION_ASSETS = frozenset({"SPY", "QQQ", "TLT"})
+US_EQUITY_MARKET_TICKERS = frozenset(
+    {"^VIX", "IVV"} | set(SECTOR_ETFS) | US_EQUITY_SESSION_ASSETS | set(ROTATION_ASSETS)
+)
+
 FAST_CACHE_KEYS = (
     "VIX", "VIX_MA5", "VIX_MA10", "VIX_MA20", "US10Y", "Correlation_Proxy",
     "Assets", "RotationAssets", "Forex", "GlobalMarkets", "PriceSparklines",
-    "CrossPrices",
+    "CrossPrices", "Market_AsOf", "Market_CapturedAt", "Series_AsOf",
+    "Series_CapturedAt", "Series_ObservedAt",
 )
 SPARKLINE_POINTS = 252
 
@@ -123,10 +144,77 @@ SLOW_ASOF_KEYS = (
     "M2_AsOf", "CPI_AsOf", "Core_CPI_AsOf", "PCE_AsOf", "Core_PCE_AsOf",
     "Energy_CPI_AsOf", "Real_Yield_10Y_AsOf", "Breakeven_10Y_AsOf", "WTI_AsOf",
     "Unemployment_AsOf", "Payrolls_AsOf", "Industrial_Production_AsOf",
-    "China_M2_AsOf", "US2Y_AsOf", "CFTC_AsOf", "CFTC_ReleaseAt",
+    "China_M2_AsOf", "US2Y_AsOf", "Yield_Curve_AsOf", "CFTC_AsOf", "CFTC_ReleaseAt",
     "GLD_Holdings_AsOf", "GLD_Holdings_ReleaseAt",
 )
 SLOW_CACHE_KEYS = SLOW_VALUE_KEYS + SLOW_ASOF_KEYS
+
+# Tope máximo de antigüedad por observación según cadencia de publicación (#4).
+CADENCE_MAX_OBSERVATION_AGE_DAYS: Dict[str, int] = {
+    "daily": 7,
+    "weekly": 21,
+    "monthly": 75,
+    "quarterly": 150,
+}
+PE_FORWARD_MAX_AGE_DAYS = 45
+PE_FORWARD_FIELDS = ("PE_Forward", "PE_Forward_Date", "PE_Forward_Source", "PE_Forward_Percentile")
+YAHOO_FORWARD_PE_SOURCE = "yfinance:SPY/IVV/VOO"
+YIELD_CURVE_MAX_DATE_GAP_DAYS = 3
+
+# Grupos de series macro sujetas a caducidad por observación:
+# (clave *_AsOf, fuente canónica, tope en días, claves de valor, nota adicional opcional).
+# Nota: FRED WM2NS publica fechas semanales en el comunicado mensual H.6 (~3-4 semanas de desfase).
+_MACRO_OBSERVATION_GROUPS: tuple[tuple[str, str, int, tuple[str, ...], str], ...] = (
+    ("US2Y_AsOf", "FRED:DGS2", CADENCE_MAX_OBSERVATION_AGE_DAYS["daily"], ("US2Y",), ""),
+    ("Yield_Curve_AsOf", "FRED:DGS10-DGS2", CADENCE_MAX_OBSERVATION_AGE_DAYS["daily"], ("Yield_Curve_Spread",), ""),
+    ("Real_Yield_10Y_AsOf", "FRED:DFII10", CADENCE_MAX_OBSERVATION_AGE_DAYS["daily"], ("Real_Yield_10Y_Pct", "Real_Yield_10Y_1M_Change_Pp"), ""),
+    ("Breakeven_10Y_AsOf", "FRED:T10YIE", CADENCE_MAX_OBSERVATION_AGE_DAYS["daily"], ("Breakeven_10Y_Pct", "Breakeven_10Y_1M_Change_Pp"), ""),
+    ("WTI_AsOf", "FRED:DCOILWTICO", CADENCE_MAX_OBSERVATION_AGE_DAYS["daily"], ("WTI_Price", "WTI_1M_Change_Pct"), ""),
+    (
+        "GLD_Holdings_AsOf",
+        GLD_SOURCE,
+        CADENCE_MAX_OBSERVATION_AGE_DAYS["daily"],
+        (
+            "GLD_Holdings_Tonnes", "GLD_Holdings_1D_Change_Tonnes", "GLD_Holdings_5D_Change_Tonnes",
+            "GLD_Holdings_21D_Change_Tonnes", "GLD_Holdings_5D_Change_Pct", "GLD_Holdings_21D_Change_Pct",
+            "GLD_Holdings_63D_Change_Pct", "GLD_Holdings_21D_Change_Percentile_3Y",
+        ),
+        "",
+    ),
+    (
+        "CFTC_AsOf",
+        CFTC_SOURCE,
+        CADENCE_MAX_OBSERVATION_AGE_DAYS["weekly"],
+        (
+            "CFTC_MM_Net_Contracts", "CFTC_MM_Net_Pct_OI",
+            "CFTC_MM_Weekly_Change_Contracts", "CFTC_MM_4W_Change_Contracts",
+            "CFTC_MM_4W_Change_Pct_OI", "CFTC_MM_Percentile_3Y", "CFTC_MM_ZScore_3Y",
+            "CFTC_Price_Positioning_Divergence", "CFTC_Concentration_4_Long_Pct",
+            "CFTC_Concentration_4_Short_Pct", "CFTC_Concentration_8_Long_Pct",
+            "CFTC_Concentration_8_Short_Pct",
+        ),
+        "",
+    ),
+    ("M2_AsOf", "FRED:WM2NS", CADENCE_MAX_OBSERVATION_AGE_DAYS["monthly"], ("M2_Latest", "M2_Previous", "M2_Change_Pct"), ""),
+    ("CPI_AsOf", "FRED:CPIAUCSL", CADENCE_MAX_OBSERVATION_AGE_DAYS["monthly"], ("CPI_Latest", "CPI_MoM_Pct", "CPI_3M_Annualized_Pct", "CPI_YoY_Pct"), ""),
+    ("Core_CPI_AsOf", "FRED:CPILFESL", CADENCE_MAX_OBSERVATION_AGE_DAYS["monthly"], ("Core_CPI_Latest", "Core_CPI_MoM_Pct", "Core_CPI_3M_Annualized_Pct", "Core_CPI_YoY_Pct"), ""),
+    ("PCE_AsOf", "FRED:PCEPI", CADENCE_MAX_OBSERVATION_AGE_DAYS["monthly"], ("PCE_Latest", "PCE_MoM_Pct", "PCE_3M_Annualized_Pct", "PCE_YoY_Pct"), ""),
+    ("Core_PCE_AsOf", "FRED:PCEPILFE", CADENCE_MAX_OBSERVATION_AGE_DAYS["monthly"], ("Core_PCE_Latest", "Core_PCE_MoM_Pct", "Core_PCE_3M_Annualized_Pct", "Core_PCE_YoY_Pct"), ""),
+    ("Energy_CPI_AsOf", "FRED:CPIENGSL", CADENCE_MAX_OBSERVATION_AGE_DAYS["monthly"], ("Energy_CPI_Latest", "Energy_CPI_MoM_Pct", "Energy_CPI_YoY_Pct"), ""),
+    ("Unemployment_AsOf", "FRED:UNRATE", CADENCE_MAX_OBSERVATION_AGE_DAYS["monthly"], ("Unemployment_Rate_Pct", "Unemployment_1M_Change_Pp"), ""),
+    ("Payrolls_AsOf", "FRED:PAYEMS", CADENCE_MAX_OBSERVATION_AGE_DAYS["monthly"], ("Payrolls_Level_Thousands", "Payrolls_1M_Change_Thousands"), ""),
+    ("Industrial_Production_AsOf", "FRED:INDPRO", CADENCE_MAX_OBSERVATION_AGE_DAYS["monthly"], ("Industrial_Production_MoM_Pct",), ""),
+    ("China_M2_AsOf", "FRED:MYAGM2CNM189N", CADENCE_MAX_OBSERVATION_AGE_DAYS["monthly"], ("China_M2_YoY_Pct",), "sin fuente vigente"),
+)
+MAX_OBSERVATION_AGE_DAYS: Dict[str, int] = {
+    value_key: max_age_days
+    for _as_of_key, _source, max_age_days, value_keys, _note in _MACRO_OBSERVATION_GROUPS
+    for value_key in value_keys
+}
+_ASOF_MAX_AGE_DAYS: Dict[str, int] = {
+    as_of_key: max_age_days
+    for as_of_key, _source, max_age_days, _value_keys, _note in _MACRO_OBSERVATION_GROUPS
+}
 _ASOF_FOR_KEY = {
     "CPI_YoY_Pct": "CPI_AsOf",
     "CPI_MoM_Pct": "CPI_AsOf",
@@ -135,22 +223,37 @@ _ASOF_FOR_KEY = {
     "Core_CPI_YoY_Pct": "Core_CPI_AsOf",
     "Core_CPI_MoM_Pct": "Core_CPI_AsOf",
     "Core_CPI_3M_Annualized_Pct": "Core_CPI_AsOf",
+    "Core_CPI_Latest": "Core_CPI_AsOf",
     "PCE_YoY_Pct": "PCE_AsOf",
     "PCE_MoM_Pct": "PCE_AsOf",
     "PCE_3M_Annualized_Pct": "PCE_AsOf",
+    "PCE_Latest": "PCE_AsOf",
     "Core_PCE_YoY_Pct": "Core_PCE_AsOf",
     "Core_PCE_MoM_Pct": "Core_PCE_AsOf",
     "Core_PCE_3M_Annualized_Pct": "Core_PCE_AsOf",
+    "Core_PCE_Latest": "Core_PCE_AsOf",
     "Energy_CPI_YoY_Pct": "Energy_CPI_AsOf",
     "Energy_CPI_MoM_Pct": "Energy_CPI_AsOf",
+    "Energy_CPI_Latest": "Energy_CPI_AsOf",
     "Real_Yield_10Y_Pct": "Real_Yield_10Y_AsOf",
     "Real_Yield_10Y_1M_Change_Pp": "Real_Yield_10Y_AsOf",
+    "Breakeven_10Y_Pct": "Breakeven_10Y_AsOf",
+    "Breakeven_10Y_1M_Change_Pp": "Breakeven_10Y_AsOf",
     "WTI_Price": "WTI_AsOf",
     "WTI_1M_Change_Pct": "WTI_AsOf",
+    "Unemployment_Rate_Pct": "Unemployment_AsOf",
+    "Unemployment_1M_Change_Pp": "Unemployment_AsOf",
+    "Payrolls_Level_Thousands": "Payrolls_AsOf",
+    "Payrolls_1M_Change_Thousands": "Payrolls_AsOf",
+    "Industrial_Production_MoM_Pct": "Industrial_Production_AsOf",
     "M2_Change_Pct": "M2_AsOf",
     "M2_Latest": "M2_AsOf",
+    "M2_Previous": "M2_AsOf",
     "China_M2_YoY_Pct": "China_M2_AsOf",
     "US2Y": "US2Y_AsOf",
+    "Yield_Curve_Spread": "Yield_Curve_AsOf",
+    "PE_Forward": "PE_Forward_Date",
+    "PE_Forward_Percentile": "PE_Forward_Date",
     "CFTC_MM_Net_Contracts": "CFTC_AsOf",
     "CFTC_MM_Net_Pct_OI": "CFTC_AsOf",
     "CFTC_MM_Weekly_Change_Contracts": "CFTC_AsOf",
@@ -163,6 +266,14 @@ _ASOF_FOR_KEY = {
     "CFTC_Concentration_4_Short_Pct": "CFTC_AsOf",
     "CFTC_Concentration_8_Long_Pct": "CFTC_AsOf",
     "CFTC_Concentration_8_Short_Pct": "CFTC_AsOf",
+    "GLD_Holdings_Tonnes": "GLD_Holdings_AsOf",
+    "GLD_Holdings_1D_Change_Tonnes": "GLD_Holdings_AsOf",
+    "GLD_Holdings_5D_Change_Tonnes": "GLD_Holdings_AsOf",
+    "GLD_Holdings_21D_Change_Tonnes": "GLD_Holdings_AsOf",
+    "GLD_Holdings_5D_Change_Pct": "GLD_Holdings_AsOf",
+    "GLD_Holdings_21D_Change_Pct": "GLD_Holdings_AsOf",
+    "GLD_Holdings_63D_Change_Pct": "GLD_Holdings_AsOf",
+    "GLD_Holdings_21D_Change_Percentile_3Y": "GLD_Holdings_AsOf",
 }
 
 
@@ -237,12 +348,190 @@ def _parse_captured_at(value: Any) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
-def _payload_age_seconds(payload: Dict[str, Any], mtime_age: float) -> float:
+def _payload_age_seconds(
+    payload: Dict[str, Any],
+    mtime_age: float,
+    *,
+    now: datetime | None = None,
+) -> float:
     """Edad del bloque: captured_at persistido, no el mtime de un rewrite ajeno."""
     captured = _parse_captured_at(payload.get("captured_at"))
     if captured is None:
         return float(mtime_age)
-    return max(0.0, datetime.now(timezone.utc).timestamp() - captured.timestamp())
+    ref = to_utc(now)
+    return max(0.0, ref.timestamp() - captured.timestamp())
+
+
+def effective_fast_market_ttl_seconds(
+    refresh_interval_seconds: int | float | None = None,
+) -> int:
+    """TTL efectivo de la capa de mercado según el intervalo configurado (#5)."""
+    if refresh_interval_seconds is None:
+        try:
+            from user_settings import get_setting
+            refresh_interval_seconds = get_setting("refresh_interval_seconds")
+        except Exception:
+            refresh_interval_seconds = None
+    try:
+        interval = int(refresh_interval_seconds) if refresh_interval_seconds is not None else 0
+    except (TypeError, ValueError):
+        interval = 0
+    return max(FAST_MARKET_CACHE_TTL_SECONDS, interval + FAST_MARKET_TTL_GRACE_SECONDS)
+
+
+def _is_us_equity_quality_key(key: str) -> bool:
+    """Indica si una clave de DataQuality pertenece a bolsa estadounidense."""
+    if key in {"VIX", "VIX_MA5", "VIX_MA10", "VIX_MA20", "Correlation_Proxy"}:
+        return True
+    if key.startswith("Assets."):
+        return key.split(".", 1)[1] in US_EQUITY_SESSION_ASSETS
+    if key.startswith("RotationAssets."):
+        return True
+    return False
+
+
+def _sparkline_key_for_quality_key(key: str) -> str | None:
+    if key in {"VIX", "VIX_MA5", "VIX_MA10", "VIX_MA20"}:
+        return "VIX"
+    if key.startswith("Assets."):
+        return key.split(".", 1)[1]
+    if key.startswith("RotationAssets."):
+        return key.split(".", 1)[1]
+    if key.startswith("Forex."):
+        return key.split(".", 1)[1]
+    if key.startswith("GlobalMarkets."):
+        region = key.split(".", 1)[1]
+        return GLOBAL_MARKET_TICKERS.get(region)
+    return None
+
+
+def _sparkline_last_date(payload: Dict[str, Any] | None, alias: str | None) -> str | None:
+    if not payload or not alias:
+        return None
+    sparks = payload.get("PriceSparklines")
+    if not isinstance(sparks, dict):
+        return None
+    points = sparks.get(alias)
+    if not isinstance(points, list) or not points:
+        return None
+    last = points[-1]
+    if not isinstance(last, dict):
+        return None
+    parsed = parse_observation_date(last.get("date"))
+    return parsed.isoformat() if parsed else None
+
+
+def _series_as_of_from_payload(payload: Dict[str, Any] | None, key: str) -> str | None:
+    """Obtiene la fecha de observación (YYYY-MM-DD) de una serie si es verificable."""
+    if not isinstance(payload, dict):
+        return None
+    series_as_of = payload.get("Series_AsOf")
+    if isinstance(series_as_of, dict) and key in series_as_of:
+        parsed = parse_observation_date(series_as_of.get(key))
+        return parsed.isoformat() if parsed else None
+
+    if key in {"VIX_MA5", "VIX_MA10", "VIX_MA20"} and isinstance(series_as_of, dict) and "VIX" in series_as_of:
+        parsed = parse_observation_date(series_as_of.get("VIX"))
+        return parsed.isoformat() if parsed else None
+
+    return _sparkline_last_date(payload, _sparkline_key_for_quality_key(key))
+
+
+def _series_observed_at_from_payload(payload: Dict[str, Any], key: str) -> str | None:
+    observations = payload.get("Series_ObservedAt")
+    if not isinstance(observations, dict):
+        return None
+    candidate = observations.get(key)
+    if key not in observations and key in {"VIX_MA5", "VIX_MA10", "VIX_MA20"}:
+        candidate = observations.get("VIX")
+    return candidate if isinstance(candidate, str) else None
+
+
+def _series_captured_at_from_payload(
+    payload: Dict[str, Any] | None,
+    key: str,
+    *,
+    is_us_equity: bool,
+) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    series_captured = payload.get("Series_CapturedAt")
+    if isinstance(series_captured, dict):
+        stamp = series_captured.get(key)
+        if isinstance(stamp, str) and stamp:
+            return stamp
+        if key in {"VIX_MA5", "VIX_MA10", "VIX_MA20"}:
+            vix_stamp = series_captured.get("VIX")
+            if isinstance(vix_stamp, str) and vix_stamp:
+                return vix_stamp
+    if is_us_equity:
+        market_stamp = payload.get("Market_CapturedAt")
+        if isinstance(market_stamp, str) and market_stamp:
+            return market_stamp
+    stamp = payload.get("captured_at")
+    return stamp if isinstance(stamp, str) and stamp else None
+
+
+def _age_seconds_for_payload(
+    payload: Dict[str, Any] | None,
+    now: datetime,
+    *,
+    captured_at: str | None = None,
+    fallback_age_seconds: float | None = None,
+) -> float | None:
+    now_utc = to_utc(now)
+    parsed = parse_utc_timestamp(captured_at)
+    if parsed is not None:
+        return max(0.0, (now_utc - parsed).total_seconds())
+    if isinstance(payload, dict):
+        parsed = parse_utc_timestamp(payload.get("captured_at"))
+        if parsed is not None:
+            return max(0.0, (now_utc - parsed).total_seconds())
+        raw_age = payload.get("_cache_age_seconds")
+        if isinstance(raw_age, (int, float)):
+            return max(0.0, float(raw_age))
+    if isinstance(fallback_age_seconds, (int, float)):
+        return max(0.0, float(fallback_age_seconds))
+    return None
+
+
+def _evaluate_market_cache_state(
+    payload: Dict[str, Any] | None,
+    *,
+    ttl_seconds: int,
+    now: datetime | None = None,
+    calendar: USEquityCalendar | None = None,
+    allow_legacy_cache_age: bool = True,
+) -> Dict[str, Any]:
+    """VIX, SPY y QQQ deben validar su propia observación y captura."""
+    now_utc = to_utc(now)
+    payload = payload or {}
+    assets = payload.get("Assets") or {}
+    states = {}
+    for key in US_EQUITY_CORE_KEYS:
+        value = payload.get(key) if key == "VIX" else (assets.get(key.split(".", 1)[1]) or {}).get("price")
+        captured = _series_captured_at_from_payload(payload, key, is_us_equity=True)
+        age_payload = payload if allow_legacy_cache_age else None
+        states[key] = evaluate_us_equity_freshness(
+            as_of=_series_as_of_from_payload(payload, key),
+            observed_at=_series_observed_at_from_payload(payload, key),
+            captured_at=captured,
+            age_seconds=_age_seconds_for_payload(age_payload, now_utc, captured_at=captured),
+            ttl_seconds=ttl_seconds,
+            now=now_utc,
+            calendar=calendar,
+            present=value is not None,
+        )
+    severity = {"OK": 0, "UNKNOWN": 1, "STALE": 2, "MISSING": 3}
+    weakest = max(states.values(), key=lambda state: severity[state["status"]])
+    dates = [state["as_of"] for state in states.values()]
+    ages = [state["age_seconds"] for state in states.values()]
+    return {
+        **weakest,
+        "as_of": min(dates) if all(day is not None for day in dates) else None,
+        "age_seconds": max(ages) if all(age is not None for age in ages) else None,
+        "session_complete": all(state["session_complete"] for state in states.values()),
+    }
 
 
 def _load_market_cache() -> Dict[str, Any] | None:
@@ -268,35 +557,86 @@ def _save_market_cache(data: Dict[str, Any]) -> None:
         logging.warning(f"No se pudo guardar cache de mercado: {e}")
 
 
+def _apply_cached_forward_pe(data: Dict[str, Any], cache: Dict[str, Any], *, stale: bool) -> None:
+    """Recupera una lectura completa, nunca campos de otra observación."""
+    current = _quality_record(data, "PE_Forward")
+    if data.get("PE_Forward") is not None or str(current.get("status", "")).upper() in {"INVALID", "DISCONTINUED"}:
+        return
+    if cache.get("PE_Forward") is None:
+        return
+    record = _quality_record(cache, "PE_Forward")
+    source = str(cache.get("PE_Forward_Source") or record.get("source") or "cache")
+    for key in PE_FORWARD_FIELDS:
+        data[key] = cache.get(key)
+    if data["PE_Forward_Source"] is None and source != "cache":
+        data["PE_Forward_Source"] = source
+
+    for key in ("PE_Forward", "PE_Forward_Percentile"):
+        if data.get(key) is None:
+            continue
+        item = _quality_record(cache, key)
+        status = str(item.get("status") or ("STALE" if stale else "OK")).upper()
+        _mark_quality(
+            data, key, str(item.get("source") or source), status, "desde caché local",
+            captured_at=item.get("captured_at") or cache.get("captured_at"),
+            as_of=item.get("as_of") or data["PE_Forward_Date"],
+        )
+
+
+def _quality_record(data: Dict[str, Any], key: str) -> Dict[str, Any]:
+    quality = data.get("DataQuality")
+    item = quality.get(key) if isinstance(quality, dict) else None
+    return item if isinstance(item, dict) else {}
+
+
 def _apply_cache_fallback(data: Dict[str, Any], cache: Dict[str, Any] | None) -> Dict[str, Any]:
     if not cache:
         return data
 
     cache_age = cache.get("_cache_age_seconds")
     stale = cache_age is None or cache_age > MARKET_CACHE_MAX_AGE_SECONDS
+    _apply_cached_forward_pe(data, cache, stale=stale)
+    quality = data.get("DataQuality") if isinstance(data.get("DataQuality"), dict) else {}
     for key, value in cache.items():
-        if key.startswith("_") or key in {"DataQuality", "schema_version"}:
+        if key.startswith("_") or key in {"DataQuality", "schema_version"} or key in PE_FORWARD_FIELDS:
             continue
-        status = "STALE" if stale else "OK"
+        existing_q = quality.get(key) if isinstance(quality.get(key), dict) else {}
+        existing_status = str(existing_q.get("status") or "").upper()
+        # No resucitar valores ya rechazados por caducidad, fecha inválida o curva desalineada.
+        if existing_status in {"DISCONTINUED", "INVALID"}:
+            continue
+        if key in {"Yield_Curve_Spread", "Yield_Curve_AsOf"}:
+            curve_q = quality.get("Yield_Curve_Spread") if isinstance(quality.get("Yield_Curve_Spread"), dict) else {}
+            if curve_q.get("source") == "FRED:DGS10-DGS2":
+                continue
         detail = "fallback desde cache local"
         if key in CACHE_METRIC_GROUPS:
-            _merge_metric_group_from_cache(data, key, value, status, detail)
+            group_status = "STALE" if stale else "UNKNOWN"
+            _merge_metric_group_from_cache(data, key, value, group_status, detail)
             continue
         should_fallback = data.get(key) in (None, {})
         if should_fallback and value not in (None, {}):
             data[key] = value
-            _mark_quality(data, key, "cache", status, detail)
+            as_of = _series_as_of_from_payload(cache, key)
+            if stale:
+                status = "STALE"
+            elif as_of is None:
+                status = "UNKNOWN"
+            else:
+                status = "OK"
+            _mark_quality(data, key, "cache", status, detail, as_of=as_of)
 
     return data
 
 
-def _load_tier_cache(path) -> Dict[str, Any] | None:
+def _load_tier_cache(path, *, now: datetime | None = None) -> Dict[str, Any] | None:
     if not path.exists():
         return None
     try:
-        age = datetime.now(timezone.utc).timestamp() - path.stat().st_mtime
+        ref = to_utc(now)
+        age = max(0.0, ref.timestamp() - path.stat().st_mtime)
         payload = json.loads(path.read_text(encoding="utf-8"))
-        payload["_cache_age_seconds"] = _payload_age_seconds(payload, age)
+        payload["_cache_age_seconds"] = _payload_age_seconds(payload, age, now=ref)
         return payload
     except Exception as exc:
         logging.warning(f"No se pudo leer cache {path.name}: {exc}")
@@ -334,7 +674,11 @@ def _cache_is_fresh(cache: Dict[str, Any] | None, ttl_seconds: int) -> bool:
 def _apply_tier_cache(data: Dict[str, Any], cache: Dict[str, Any] | None, keys: tuple[str, ...], stale: bool) -> None:
     if not cache:
         return
+    if "PE_Forward" in keys:
+        _apply_cached_forward_pe(data, cache, stale=stale)
     for key in keys:
+        if key in PE_FORWARD_FIELDS:
+            continue
         value = cache.get(key)
         if value in (None, {}):
             continue
@@ -388,7 +732,15 @@ def _merge_metric_group_from_cache(
 
 
 def _extract_tier_payload(data: Dict[str, Any], keys: tuple[str, ...]) -> Dict[str, Any]:
-    return {key: data.get(key) for key in keys if data.get(key) not in (None, {})}
+    payload = {key: data.get(key) for key in keys if data.get(key) not in (None, {})}
+    if "PE_Forward" in payload:
+        # La fecha de escritura de la caché no reemplaza la de captura del PER.
+        payload["DataQuality"] = {
+            key: _quality_record(data, key)
+            for key in ("PE_Forward", "PE_Forward_Percentile")
+            if key in payload and _quality_record(data, key)
+        }
+    return payload
 
 
 def _cache_schema_ok(cache: Dict[str, Any] | None) -> bool:
@@ -440,8 +792,130 @@ def _slow_cache_complete(cache: Dict[str, Any] | None) -> bool:
     return any((cache or {}).get(key) is not None for key in SLOW_VALUE_KEYS)
 
 
-def _fast_cache_usable(cache: Dict[str, Any] | None) -> bool:
-    return _cache_is_fresh(cache, FAST_MARKET_CACHE_TTL_SECONDS) and _fast_cache_complete(cache)
+def _apply_fast_cache(
+    data: Dict[str, Any],
+    cache: Dict[str, Any] | None,
+    *,
+    now: datetime,
+    ttl_seconds: int,
+    calendar: USEquityCalendar | None = None,
+) -> None:
+    """Aplica la caché rápida evaluando cada serie según su calendario real."""
+    if not cache:
+        return
+    now_utc = to_utc(now)
+    source = str(cache.get("source") or "cache")
+
+    # Metadatos de observación y captura se copian primero para conservar trazabilidad.
+    market_as_of = cache.get("Market_AsOf")
+    if isinstance(market_as_of, str) and market_as_of:
+        data["Market_AsOf"] = market_as_of
+    market_captured = cache.get("Market_CapturedAt") or cache.get("captured_at")
+    if isinstance(market_captured, str) and market_captured:
+        data["Market_CapturedAt"] = market_captured
+    if isinstance(cache.get("Series_AsOf"), dict):
+        data["Series_AsOf"] = dict(cache["Series_AsOf"])
+    if isinstance(cache.get("Series_CapturedAt"), dict):
+        data["Series_CapturedAt"] = dict(cache["Series_CapturedAt"])
+    if isinstance(cache.get("Series_ObservedAt"), dict):
+        data["Series_ObservedAt"] = dict(cache["Series_ObservedAt"])
+
+    def _eval_quality(q_key: str) -> tuple[str, str, str | None, str | None]:
+        is_us = _is_us_equity_quality_key(q_key)
+        as_of = _series_as_of_from_payload(cache, q_key)
+        stamp = _series_captured_at_from_payload(cache, q_key, is_us_equity=is_us)
+        age = _age_seconds_for_payload(cache, now_utc, captured_at=stamp)
+        # Si una caché antigua solo conserva su edad, anclarla ahora a esta
+        # serie. La edad de otra capa no debe sustituir a la del mercado.
+        if stamp is None and age is not None:
+            stamp = (now_utc - timedelta(seconds=age)).isoformat()
+        if stamp and q_key not in data["Series_CapturedAt"]:
+            data["Series_CapturedAt"][q_key] = stamp
+        if as_of and q_key not in data["Series_AsOf"]:
+            data["Series_AsOf"][q_key] = as_of
+        if is_us:
+            ev = evaluate_us_equity_freshness(
+                as_of=as_of,
+                observed_at=_series_observed_at_from_payload(cache, q_key),
+                captured_at=stamp,
+                age_seconds=age,
+                ttl_seconds=ttl_seconds,
+                now=now_utc,
+                calendar=calendar,
+                present=True,
+            )
+        else:
+            ev = evaluate_ttl_series_freshness(
+                as_of=as_of,
+                captured_at=stamp,
+                age_seconds=age,
+                ttl_seconds=ttl_seconds,
+                now=now_utc,
+                present=True,
+            )
+        return ev["status"], f"desde cache ({ev['reason']})", stamp, ev.get("as_of")
+
+    for key in FAST_CACHE_KEYS:
+        if key in {"Market_AsOf", "Market_CapturedAt", "Series_AsOf", "Series_CapturedAt", "Series_ObservedAt"}:
+            continue
+        value = cache.get(key)
+        if value in (None, {}):
+            continue
+        if key in CACHE_METRIC_GROUPS and isinstance(value, dict):
+            current_group = data.get(key)
+            if not isinstance(current_group, dict):
+                continue
+            merged = dict(current_group)
+            for name, cached_metrics in value.items():
+                if not isinstance(cached_metrics, dict):
+                    continue
+                current_metrics = merged.get(name)
+                metrics = dict(current_metrics) if isinstance(current_metrics, dict) else {}
+                used_cache = False
+                for metric, cached_value in cached_metrics.items():
+                    if metrics.get(metric) is None and cached_value is not None:
+                        metrics[metric] = cached_value
+                        used_cache = True
+                if used_cache:
+                    merged[name] = metrics
+                    q_key = f"{key}.{name}"
+                    status, detail, stamp, as_of = _eval_quality(q_key)
+                    _mark_quality(data, q_key, source, status, detail, captured_at=stamp, as_of=as_of)
+            data[key] = merged
+        else:
+            data[key] = value
+            if key in {"PriceSparklines", "CrossPrices"}:
+                stamp = cache.get("captured_at") if isinstance(cache.get("captured_at"), str) else None
+                cache_age = _age_seconds_for_payload(cache, now_utc, captured_at=stamp)
+                status = "STALE" if (cache_age is None or cache_age > ttl_seconds) else "OK"
+                _mark_quality(data, key, source, status, "desde cache", captured_at=stamp)
+            else:
+                status, detail, stamp, as_of = _eval_quality(key)
+                _mark_quality(data, key, source, status, detail, captured_at=stamp, as_of=as_of)
+
+    cache_age = _age_seconds_for_payload(cache, now_utc)
+    if isinstance(cache_age, (int, float)):
+        current_age = data.get("_cache_age_seconds")
+        data["_cache_age_seconds"] = max(float(current_age or 0), float(cache_age))
+
+
+def _fast_cache_usable(
+    cache: Dict[str, Any] | None,
+    *,
+    now: datetime | None = None,
+    ttl_seconds: int | None = None,
+    calendar: USEquityCalendar | None = None,
+) -> bool:
+    if not _fast_cache_complete(cache):
+        return False
+    ttl = effective_fast_market_ttl_seconds() if ttl_seconds is None else int(ttl_seconds)
+    state = _evaluate_market_cache_state(
+        cache,
+        ttl_seconds=ttl,
+        now=now,
+        calendar=calendar,
+    )
+    return state["status"] == "OK"
 
 
 def _rotation_cache_usable(cache: Dict[str, Any] | None) -> bool:
@@ -629,8 +1103,10 @@ def _ohlc_series(df: pd.DataFrame, field: str, ticker: str) -> pd.Series | None:
                 series = _single_ohlc_column(chunk, field)
                 if series is not None:
                     return series
+            return None
         if field in df.columns:
-            return df[field]
+            extracted = df[field]
+            return extracted if isinstance(extracted, pd.Series) else None
     except Exception:
         return None
     return None
@@ -837,6 +1313,48 @@ def _close_last(df_close: pd.DataFrame, ticker: str) -> float | None:
     return float(series.iloc[-1])
 
 
+def _series_last_date(df_close: pd.DataFrame, ticker: str) -> str | None:
+    """Fecha YYYY-MM-DD de la última observación no nula del ticker, o None."""
+    if df_close is None or ticker not in df_close.columns:
+        return None
+    series = df_close[ticker].dropna()
+    if series.empty:
+        return None
+    parsed = parse_observation_date(series.index[-1])
+    return parsed.isoformat() if parsed else None
+
+
+def _series_last_observed_at(df_close: pd.DataFrame, ticker: str) -> str | None:
+    """Solo acepta marcas horarias explícitas; un índice diario no prueba el cierre."""
+    if ticker not in df_close.columns:
+        return None
+    series = df_close[ticker].dropna()
+    if series.empty:
+        return None
+    stamp = series.index[-1]
+    if not isinstance(stamp, datetime) or stamp.utcoffset() is None:
+        return None
+    if stamp.hour == stamp.minute == stamp.second == stamp.microsecond == 0:
+        return None
+    return stamp.isoformat()
+
+
+def _correlation_last_date(df_close: pd.DataFrame, etfs: list[str]) -> str | None:
+    """Sesión conservadora (más antigua) entre los ETFs sectoriales usados."""
+    if df_close is None:
+        return None
+    available = [etf for etf in etfs if etf in df_close.columns]
+    if len(available) < 2:
+        return None
+    dates: list[str] = []
+    for etf in available:
+        obs = _series_last_date(df_close, etf)
+        if obs is None:
+            return None
+        dates.append(obs)
+    return min(dates)
+
+
 def _apply_cross_sanity(data: Dict[str, Any]) -> list[str]:
     """Cruza fuentes hermanas. Si divergen, marca MISSING y no deja puntuar el print raro."""
     rejected: list[str] = []
@@ -916,6 +1434,7 @@ def _restamp_observation_quality(data: Dict[str, Any]) -> None:
         ("M2_Latest", "M2_AsOf", "FRED:WM2NS"),
         ("China_M2_YoY_Pct", "China_M2_AsOf", "FRED:MYAGM2CNM189N"),
         ("US2Y", "US2Y_AsOf", "FRED:DGS2"),
+        ("Yield_Curve_Spread", "Yield_Curve_AsOf", "FRED:DGS10-DGS2"),
         ("CFTC_MM_Net_Contracts", "CFTC_AsOf", CFTC_SOURCE),
         ("CFTC_MM_Net_Pct_OI", "CFTC_AsOf", CFTC_SOURCE),
         ("CFTC_MM_Weekly_Change_Contracts", "CFTC_AsOf", CFTC_SOURCE),
@@ -941,6 +1460,348 @@ def _restamp_observation_quality(data: Dict[str, Any]) -> None:
         note = f"observación {as_of}"
         if note not in detail:
             item["detail"] = f"{detail}; {note}".strip("; ") if detail else note
+
+
+def _finite_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _observation_age_exceeds_limit(
+    obs_date_value: Any,
+    max_age_days: int,
+    *,
+    today: date | None = None,
+) -> bool:
+    """Devuelve True si la fecha de observación no es válida o supera max_age_days."""
+    obs_date = parse_observation_date(obs_date_value)
+    if obs_date is None:
+        return True
+    ref_today = today if today is not None else datetime.now(timezone.utc).date()
+    return (ref_today - obs_date).days > int(max_age_days)
+
+
+def _sanitize_fred_observations(
+    observations: Any,
+    *,
+    today: date | None = None,
+) -> tuple[list[Dict[str, Any]], int]:
+    """Valida fechas/valores de observaciones FRED, descarta fechas futuras y ordena descendente."""
+    if not isinstance(observations, list):
+        return [], 0
+    ref_today = today if today is not None else datetime.now(timezone.utc).date()
+    by_date: Dict[date, float] = {}
+    rejected = 0
+    for item in observations:
+        if not isinstance(item, dict):
+            rejected += 1
+            continue
+        obs_date = parse_observation_date(item.get("date"))
+        val = _finite_float(item.get("value"))
+        if obs_date is None or obs_date > ref_today or val is None:
+            rejected += 1
+            continue
+        if obs_date not in by_date:
+            by_date[obs_date] = val
+    ordered = sorted(by_date.items(), key=lambda pair: pair[0], reverse=True)
+    return [{"date": day.isoformat(), "value": value} for day, value in ordered], rejected
+
+
+def _parse_siblis_forward_pe_rows(
+    rows: Any,
+    *,
+    today: date | None = None,
+) -> Dict[str, Any]:
+    """Ordena por fecha parseada, descarta fechas futuras/inválidas y evalúa caducidad (#22)."""
+    empty: Dict[str, Any] = {
+        "PE_Forward": None,
+        "PE_Forward_Date": None,
+        "PE_Forward_Source": None,
+        "PE_Forward_Percentile": None,
+        "age_days": None,
+        "status": "MISSING",
+        "detail": "sin observaciones en Siblis",
+    }
+    if not isinstance(rows, list) or not rows:
+        return empty
+
+    ref_today = today if today is not None else datetime.now(timezone.utc).date()
+    by_date: Dict[date, float] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        raw_date = row.get("trading_day (EOD)")
+        if raw_date is None:
+            raw_date = row.get("date")
+        obs_date = parse_observation_date(raw_date)
+        val = _finite_float(row.get("value"))
+        if obs_date is None or obs_date > ref_today or val is None or val <= 0:
+            continue
+        by_date[obs_date] = val
+
+    if not by_date:
+        return {
+            **empty,
+            "status": "INVALID",
+            "detail": "sin observaciones válidas en Siblis (descartadas fechas futuras o valores inválidos)",
+        }
+
+    ordered = sorted(by_date.items(), key=lambda pair: pair[0])
+    latest_date, current = ordered[-1]
+    values = [value for _, value in ordered]
+    rank = sum(1 for value in values if value <= current)
+    percentile = round((rank / len(values)) * 100, 1)
+    age_days = (ref_today - latest_date).days
+    is_stale = age_days > PE_FORWARD_MAX_AGE_DAYS
+    status = "STALE" if is_stale else "OK"
+    detail = (
+        f"Proxy U.S. Large Cap; observación {latest_date.isoformat()} ({age_days} d, supera {PE_FORWARD_MAX_AGE_DAYS} d)"
+        if is_stale
+        else f"Proxy U.S. Large Cap; observación {latest_date.isoformat()} ({age_days} d)"
+    )
+    return {
+        "PE_Forward": current,
+        "PE_Forward_Date": latest_date.isoformat(),
+        "PE_Forward_Source": "Siblis USA Large Cap proxy",
+        "PE_Forward_Percentile": percentile,
+        "age_days": age_days,
+        "status": status,
+        "detail": detail,
+    }
+
+
+def _compute_yield_curve_spread(
+    us10y_obs: Any,
+    us2y_obs: Any,
+    *,
+    today: date | None = None,
+    max_age_days: int = CADENCE_MAX_OBSERVATION_AGE_DAYS["daily"],
+    max_gap_days: int = YIELD_CURVE_MAX_DATE_GAP_DAYS,
+) -> Dict[str, Any]:
+    """Calcula el diferencial 10Y-2Y exclusivamente con FRED DGS10 y DGS2 de la misma sesión (#23)."""
+    ref_today = today if today is not None else datetime.now(timezone.utc).date()
+    clean_10, rejected_10 = _sanitize_fred_observations(us10y_obs, today=ref_today)
+    clean_2, rejected_2 = _sanitize_fred_observations(us2y_obs, today=ref_today)
+
+    if not clean_10 or not clean_2:
+        had_invalid = (not clean_10 and rejected_10 > 0) or (not clean_2 and rejected_2 > 0)
+        return {
+            "spread": None,
+            "as_of": None,
+            "status": "INVALID" if had_invalid else "MISSING",
+            "detail": (
+                "observaciones futuras o inválidas en DGS10/DGS2"
+                if had_invalid
+                else "falta DGS10 o DGS2 en FRED"
+            ),
+        }
+
+    map_10 = {parse_observation_date(obs["date"]): float(obs["value"]) for obs in clean_10}
+    map_2 = {parse_observation_date(obs["date"]): float(obs["value"]) for obs in clean_2}
+    latest_10 = max(map_10)
+    latest_2 = max(map_2)
+    gap_days = abs((latest_10 - latest_2).days)
+    if gap_days > max_gap_days:
+        return {
+            "spread": None,
+            "as_of": None,
+            "status": "MISSING",
+            "detail": (
+                f"fechas desalineadas ({gap_days} d > {max_gap_days} d): "
+                f"DGS10 {latest_10.isoformat()} vs DGS2 {latest_2.isoformat()}"
+            ),
+        }
+
+    common_dates = set(map_10) & set(map_2)
+    if not common_dates:
+        return {
+            "spread": None,
+            "as_of": None,
+            "status": "MISSING",
+            "detail": (
+                f"fechas desalineadas (sin sesión común): "
+                f"DGS10 {latest_10.isoformat()} vs DGS2 {latest_2.isoformat()}"
+            ),
+        }
+
+    common = max(common_dates)
+    if (ref_today - common).days > int(max_age_days):
+        return {
+            "spread": None,
+            "as_of": common.isoformat(),
+            "status": "DISCONTINUED",
+            "detail": f"última observación {common.isoformat()} (supera el tope de {max_age_days} días)",
+        }
+
+    v10 = map_10[common]
+    v2 = map_2[common]
+    spread = round(v10 - v2, 2)
+    return {
+        "spread": spread,
+        "as_of": common.isoformat(),
+        "status": "OK",
+        "detail": f"sesión común {common.isoformat()} (DGS10 {v10:.2f}% − DGS2 {v2:.2f}%)",
+    }
+
+
+def _enforce_macro_observation_freshness(
+    data: Dict[str, Any],
+    *,
+    now: datetime | None = None,
+) -> Dict[str, Any]:
+    """Aplica caducidad por observación a series macro (#4), PER forward (#22) y curva (#23)."""
+    now_utc = to_utc(now)
+    ref_today = now_utc.date()
+    captured_at = now_utc.isoformat(timespec="seconds")
+    for as_of_key, source, max_age_days, value_keys, extra_note in _MACRO_OBSERVATION_GROUPS:
+        raw_as_of = data.get(as_of_key)
+        if raw_as_of in (None, ""):
+            if as_of_key == "China_M2_AsOf" and data.get("China_M2_YoY_Pct") is not None:
+                data["China_M2_YoY_Pct"] = None
+                _mark_quality(
+                    data, "China_M2_YoY_Pct", source, "INVALID",
+                    "M2 China descartado: la caché no conserva la fecha de observación",
+                    captured_at=captured_at,
+                )
+            if as_of_key == "Yield_Curve_AsOf" and data.get("Yield_Curve_Spread") is not None:
+                data["Yield_Curve_Spread"] = None
+                _mark_quality(
+                    data,
+                    "Yield_Curve_Spread",
+                    "FRED:DGS10-DGS2",
+                    "MISSING",
+                    "sin fecha de sesión común verificada (requiere FRED DGS10 y DGS2)",
+                    captured_at=captured_at,
+                )
+            continue
+
+        obs_date = parse_observation_date(raw_as_of)
+        if obs_date is None or obs_date > ref_today:
+            reason = (
+                f"fecha de observación futura ({raw_as_of})"
+                if obs_date is not None
+                else f"fecha de observación inválida ({raw_as_of})"
+            )
+            for key in value_keys:
+                data[key] = None
+                _mark_quality(
+                    data,
+                    key,
+                    source,
+                    "INVALID",
+                    reason,
+                    captured_at=captured_at,
+                    as_of=str(raw_as_of),
+                )
+            continue
+
+        if (ref_today - obs_date).days > max_age_days:
+            suffix = f"; {extra_note}" if extra_note else ""
+            detail = f"última observación {obs_date.isoformat()} (supera el tope de {max_age_days} días{suffix})"
+            for key in value_keys:
+                data[key] = None
+                _mark_quality(
+                    data,
+                    key,
+                    source,
+                    "DISCONTINUED",
+                    detail,
+                    captured_at=captured_at,
+                    as_of=obs_date.isoformat(),
+                )
+            continue
+
+        for key in value_keys:
+            if key in data and data[key] is not None and _finite_float(data[key]) is None:
+                data[key] = None
+                _mark_quality(
+                    data,
+                    key,
+                    source,
+                    "INVALID",
+                    "valor numérico inválido",
+                    captured_at=captured_at,
+                    as_of=obs_date.isoformat(),
+                )
+
+    _validate_forward_pe(data, today=ref_today, captured_at=captured_at)
+
+    raw_pe_trail = data.get("PE_Trailing")
+    if raw_pe_trail is not None:
+        trail_num = _finite_float(raw_pe_trail)
+        if trail_num is None or trail_num <= 0:
+            data["PE_Trailing"] = None
+            _mark_quality(data, "PE_Trailing", "yfinance:SPY/IVV/VOO", "INVALID", "valor de PER trailing inválido", captured_at=captured_at)
+
+    return data
+
+
+def _validate_forward_pe(data: Dict[str, Any], *, today: date, captured_at: str) -> None:
+    pe_q = _quality_record(data, "PE_Forward")
+    source = str(data.get("PE_Forward_Source") or pe_q.get("source") or "desconocida")
+    stamp = pe_q.get("captured_at") or captured_at
+    raw_pe = data.get("PE_Forward")
+    if raw_pe is None:
+        for key in PE_FORWARD_FIELDS[1:]:
+            data[key] = None
+        return
+
+    raw_date = data.get("PE_Forward_Date")
+    if source.lower().startswith("yfinance") or str(pe_q.get("source", "")).lower().startswith("yfinance"):
+        # Yahoo.info no proporciona la sesión del PER: las fechas en cachés
+        # antiguas para esta fuente eran fechas de descarga.
+        raw_date = None
+    obs = parse_observation_date(raw_date)
+    pe = _finite_float(raw_pe)
+    if pe is None or pe <= 0 or str(pe_q.get("status", "")).upper() in {"INVALID", "DISCONTINUED"} or (
+        raw_date not in (None, "") and (obs is None or obs > today)
+    ):
+        for key in PE_FORWARD_FIELDS:
+            data[key] = None
+        _mark_quality(data, "PE_Forward", source, "INVALID", "valor o fecha de observación inválidos", captured_at=stamp)
+        _mark_quality(data, "PE_Forward_Percentile", source, "INVALID", "lectura de PER inválida", captured_at=stamp)
+        return
+
+    data["PE_Forward"] = pe
+    data["PE_Forward_Date"] = obs.isoformat() if obs else None
+    if obs is None:
+        status, detail = "UNKNOWN", "fecha de observación sin confirmar; solo referencia"
+    else:
+        days = (today - obs).days
+        status = "STALE" if days > PE_FORWARD_MAX_AGE_DAYS else "OK"
+        detail = f"observación {obs.isoformat()} ({days} d)"
+        if status == "STALE":
+            detail += f"; supera {PE_FORWARD_MAX_AGE_DAYS} d, solo referencia"
+    _mark_quality(data, "PE_Forward", source, status, detail, captured_at=stamp, as_of=data["PE_Forward_Date"])
+
+    raw_percentile = data.get("PE_Forward_Percentile")
+    if raw_percentile is None:
+        return
+    pct = _finite_float(raw_percentile)
+    pct_q = _quality_record(data, "PE_Forward_Percentile")
+    pct_source = str(pct_q.get("source") or source)
+    pct_as_of = pct_q.get("as_of")
+    if (
+        obs is None or pct is None or not 0 <= pct <= 100
+        or not source.lower().startswith("siblis") or not pct_source.lower().startswith("siblis")
+        or (pct_as_of is not None and parse_observation_date(pct_as_of) != obs)
+        or str(pct_q.get("status", "")).upper() in {"INVALID", "DISCONTINUED"}
+    ):
+        data["PE_Forward_Percentile"] = None
+        _mark_quality(
+            data, "PE_Forward_Percentile", pct_source, "INVALID",
+            "percentil descartado: valor fuera de rango o lectura sin fuente/fecha común", captured_at=stamp,
+        )
+    else:
+        data["PE_Forward_Percentile"] = pct
+        _mark_quality(
+            data, "PE_Forward_Percentile", source, status, detail, captured_at=stamp, as_of=obs.isoformat()
+        )
 
 
 def _fetch_fred_series(series_id: str, limit: int = 12) -> list | None:
@@ -1020,9 +1881,11 @@ def _fetch_sp500_pe() -> Dict[str, float | None]:
                 logging.warning("PER de yfinance superó 12s; se mantiene la caché local si existe.")
             return empty
         raw = json.loads(Path(output_path).read_text(encoding="utf-8"))
+        pe_trail = _finite_float(raw.get("PE_Trailing"))
+        pe_fwd = _finite_float(raw.get("PE_Forward"))
         return {
-            "PE_Trailing": raw.get("PE_Trailing"),
-            "PE_Forward": raw.get("PE_Forward"),
+            "PE_Trailing": pe_trail if pe_trail is not None and pe_trail > 0 else None,
+            "PE_Forward": pe_fwd if pe_fwd is not None and pe_fwd > 0 else None,
         }
     except Exception as exc:
         logging.warning(f"Fallo al obtener PER: {exc}")
@@ -1034,15 +1897,18 @@ def _fetch_sp500_pe() -> Dict[str, float | None]:
             pass
 
 
-def _fetch_siblis_forward_pe() -> Dict[str, Any]:
+def _fetch_siblis_forward_pe(*, today: date | None = None) -> Dict[str, Any]:
     """
     Obtiene PER forward desde Siblis Research Free API y calcula percentil histórico.
     """
-    result = {
+    result: Dict[str, Any] = {
         "PE_Forward": None,
         "PE_Forward_Date": None,
         "PE_Forward_Source": None,
         "PE_Forward_Percentile": None,
+        "age_days": None,
+        "status": "MISSING",
+        "detail": "",
     }
     url = "https://siblisresearch.supabase.co/functions/v1/free-data-api/v1/USA/pe-forward"
 
@@ -1050,23 +1916,12 @@ def _fetch_siblis_forward_pe() -> Dict[str, Any]:
         resp = requests.get(url, timeout=10)
         resp.raise_for_status()
         payload = resp.json()
-        rows = payload.get("data", [])
-        valid_rows = [row for row in rows if row.get("value") is not None]
-        if not valid_rows:
-            return result
-
-        latest = valid_rows[-1]
-        values = [float(row["value"]) for row in valid_rows]
-        current = float(latest["value"])
-        rank = sum(1 for value in values if value <= current)
-        percentile = round((rank / len(values)) * 100, 1)
-
-        result["PE_Forward"] = current
-        result["PE_Forward_Date"] = latest.get("trading_day (EOD)")
-        result["PE_Forward_Source"] = "Siblis USA Large Cap proxy"
-        result["PE_Forward_Percentile"] = percentile
+        rows = payload.get("data", []) if isinstance(payload, dict) else []
+        return _parse_siblis_forward_pe_rows(rows, today=today)
     except Exception as e:
         logging.warning(f"Error al obtener PER forward desde Siblis: {e}")
+        result["status"] = "ERROR"
+        result["detail"] = str(e)
 
     return result
 
@@ -1138,12 +1993,22 @@ def _latest_period_change(observations: list | None, *, days: int = 30) -> Dict[
 # Función principal
 # ─────────────────────────────────────────────────────────────
 
-def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
+def fetch_market_data(
+    *,
+    refresh: bool = False,
+    manual: bool = False,
+    now: datetime | None = None,
+    calendar: USEquityCalendar | None = None,
+) -> Dict[str, Any]:
     """
     Descarga todos los datos del mercado disponibles.
 
     Con refresh=False (apertura de la app) se sirve la caché local si está
-    completa, aunque esté caducada. Yahoo/FRED solo se consultan en Actualizar.
+    completa, aunque esté caducada. Con refresh=True y manual=False (refresco
+    automático o programado) se omite la descarga de renta variable EE. UU. si
+    el mercado está cerrado y la sesión esperada ya está capturada; divisas y
+    oro no heredan el calendario estadounidense. Con manual=True el refresco
+    explícito siempre permanece disponible.
 
     Variables extraídas:
     - VIX: actual + medias móviles (5, 10, 20 días).
@@ -1155,15 +2020,33 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
     - Assets: tendencia, momentum y volatilidad de SPY, QQQ, TLT, GLD y UUP.
     - Forex: métricas de EUR/USD (spot, tendencia, momentum y volatilidad).
     """
+    now_utc = to_utc(now)
+    captured_at = now_utc.isoformat(timespec="seconds")
+    market_received_at = now_utc
+    market_captured_at = captured_at
+    market_ttl = effective_fast_market_ttl_seconds()
+
     cache = _load_market_cache()
     fast_cache = _load_tier_cache(FAST_MARKET_CACHE_FILE)
     slow_cache = _load_tier_cache(SLOW_MACRO_CACHE_FILE)
     rotation_cache = _load_tier_cache(ROTATION_MARKET_CACHE_FILE)
-    use_fast_cache = _fast_cache_usable(fast_cache)
+    have_fast = _fast_cache_complete(fast_cache)
+    fast_state = _evaluate_market_cache_state(
+        fast_cache,
+        ttl_seconds=market_ttl,
+        now=now_utc,
+        calendar=calendar,
+    )
+    use_fast_cache = have_fast and fast_state["status"] == "OK"
+    us_equity_closed_and_current = (
+        have_fast
+        and not fast_state["market_open"]
+        and fast_state["status"] == "OK"
+        and bool(fast_state.get("session_complete"))
+    )
     use_slow_cache = _slow_cache_usable(slow_cache)
     use_rotation_cache = _rotation_cache_usable(rotation_cache)
     rotation_cache_updated = False
-    captured_at = _now_utc_iso()
     data: Dict[str, Any] = {
         "VIX": None,
         "VIX_MA5": None,
@@ -1226,6 +2109,7 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
         "Industrial_Production_AsOf": None,
         "China_M2_AsOf": None,
         "US2Y_AsOf": None,
+        "Yield_Curve_AsOf": None,
         "GoldCFTC": {},
         "GoldOfficialDemand": {},
         "GoldETFHoldings": {},
@@ -1246,6 +2130,11 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
         "CFTC_Concentration_8_Long_Pct": None,
         "CFTC_Concentration_8_Short_Pct": None,
         "CrossPrices": {},
+        "Market_AsOf": None,
+        "Market_CapturedAt": None,
+        "Series_AsOf": {},
+        "Series_CapturedAt": {},
+        "Series_ObservedAt": {},
         "DataQuality": {},
         "Assets": {
             ticker: {
@@ -1311,11 +2200,11 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
     }
 
     global_tickers = list(GLOBAL_MARKET_TICKERS.values())
-    have_fast = _fast_cache_complete(fast_cache)
     have_rotation = _rotation_cache_present(rotation_cache)
     rotation_complete = _rotation_cache_complete(rotation_cache)
     have_slow = _slow_cache_complete(slow_cache)
-    market_live = False
+    us_equity_live = False
+    non_us_live = False
 
     # ─── 1. Datos de yfinance (VIX, US10Y, ETFs, PER) ───
     if have_fast:
@@ -1323,101 +2212,230 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
             "Usando cache de mercado (%s)...",
             "fresca" if use_fast_cache else "caducada",
         )
-        _apply_tier_cache(data, fast_cache, FAST_CACHE_KEYS, stale=not use_fast_cache)
+        _apply_fast_cache(
+            data,
+            fast_cache,
+            now=now_utc,
+            ttl_seconds=market_ttl,
+            calendar=calendar,
+        )
 
     fast_schema_outdated = (
         have_fast and (fast_cache or {}).get("schema_version") != CACHE_SCHEMA_VERSION
     )
-    should_download_market = refresh or not have_fast or fast_schema_outdated
-    if should_download_market:
-        tickers = sorted(set(
-            ["^VIX", "^TNX", "IVV", "USDEUR=X", "GC=F"] + SECTOR_ETFS + DECISION_ASSETS + ROTATION_ASSETS
-            + list(FOREX_TICKERS.values()) + global_tickers
-        ))
+    us_equity_tickers = sorted(US_EQUITY_MARKET_TICKERS)
+    non_us_tickers = sorted(set(
+        ["^TNX", "USDEUR=X", "GC=F"]
+        + [ticker for ticker in DECISION_ASSETS if ticker not in US_EQUITY_SESSION_ASSETS]
+        + list(FOREX_TICKERS.values())
+        + global_tickers
+    ))
+    if manual or not have_fast or fast_schema_outdated:
+        download_us_equities = True
+        download_non_us = True
+    elif refresh:
+        download_us_equities = not us_equity_closed_and_current
+        download_non_us = True
+    else:
+        download_us_equities = False
+        download_non_us = False
+
+    requested_tickers: set[str] = set()
+    if download_us_equities:
+        requested_tickers.update(us_equity_tickers)
+    if download_non_us:
+        requested_tickers.update(non_us_tickers)
+
+    def _record_live_quality(
+        q_key: str,
+        source: str,
+        *,
+        present: bool,
+        as_of: str | None,
+        observed_at: str | None = None,
+    ) -> None:
+        data["Series_AsOf"][q_key] = as_of
+        data["Series_CapturedAt"][q_key] = market_captured_at
+        data["Series_ObservedAt"][q_key] = observed_at
+        if not present:
+            _mark_quality(data, q_key, source, "MISSING", captured_at=market_captured_at, as_of=as_of)
+            return
+        if _is_us_equity_quality_key(q_key):
+            ev = evaluate_us_equity_freshness(
+                as_of=as_of,
+                observed_at=observed_at,
+                captured_at=market_received_at,
+                age_seconds=0.0,
+                ttl_seconds=market_ttl,
+                now=market_received_at,
+                calendar=calendar,
+                present=True,
+            )
+        else:
+            ev = evaluate_ttl_series_freshness(
+                as_of=as_of,
+                captured_at=market_received_at,
+                age_seconds=0.0,
+                ttl_seconds=market_ttl,
+                now=market_received_at,
+                present=True,
+            )
+        detail = "" if ev["status"] == "OK" else ev["reason"]
+        _mark_quality(
+            data,
+            q_key,
+            source,
+            ev["status"],
+            detail,
+            captured_at=market_captured_at,
+            as_of=ev.get("as_of"),
+        )
+
+    if requested_tickers:
+        tickers = sorted(requested_tickers)
         logging.info("Descargando datos de mercado (yfinance, 2 años)...")
         df = _yf_download(tickers)
+        market_received_at = to_utc(now)
+        market_captured_at = market_received_at.isoformat(timespec="seconds")
         if df is not None and not df.empty and "Close" in df.columns:
             df_close = df["Close"]
+            vix_live = False
+            spy_live = False
+            non_us_fetched = False
 
             # VIX
-            if "^VIX" in df_close.columns:
+            if "^VIX" in requested_tickers and "^VIX" in df_close.columns:
                 vix_s = df_close["^VIX"].dropna()
                 if not vix_s.empty:
+                    vix_live = True
+                    vix_as_of = _series_last_date(df_close, "^VIX")
+                    vix_observed_at = _series_last_observed_at(df_close, "^VIX")
                     data["VIX"] = float(vix_s.iloc[-1])
-                    _mark_quality(data, "VIX", "yfinance:^VIX")
+                    _record_live_quality("VIX", "yfinance:^VIX", present=True, as_of=vix_as_of, observed_at=vix_observed_at)
                     if len(vix_s) >= 5:
                         data["VIX_MA5"] = float(vix_s.tail(5).mean())
-                        _mark_quality(data, "VIX_MA5", "yfinance:^VIX")
+                        _record_live_quality("VIX_MA5", "yfinance:^VIX", present=True, as_of=vix_as_of, observed_at=vix_observed_at)
                     if len(vix_s) >= 10:
                         data["VIX_MA10"] = float(vix_s.tail(10).mean())
-                        _mark_quality(data, "VIX_MA10", "yfinance:^VIX")
+                        _record_live_quality("VIX_MA10", "yfinance:^VIX", present=True, as_of=vix_as_of, observed_at=vix_observed_at)
                     if len(vix_s) >= 20:
                         data["VIX_MA20"] = float(vix_s.tail(20).mean())
-                        _mark_quality(data, "VIX_MA20", "yfinance:^VIX")
+                        _record_live_quality("VIX_MA20", "yfinance:^VIX", present=True, as_of=vix_as_of, observed_at=vix_observed_at)
 
             # US10Y
-            if "^TNX" in df_close.columns:
+            if "^TNX" in requested_tickers and "^TNX" in df_close.columns:
                 tnx_s = df_close["^TNX"].dropna()
                 if not tnx_s.empty:
+                    non_us_fetched = True
+                    tnx_as_of = _series_last_date(df_close, "^TNX")
                     data["US10Y"] = float(tnx_s.iloc[-1])
-                    _mark_quality(data, "US10Y", "yfinance:^TNX")
+                    _record_live_quality("US10Y", "yfinance:^TNX", present=True, as_of=tnx_as_of)
 
             # Correlación sectorial
-            data["Correlation_Proxy"] = _calculate_sector_correlation(df_close, SECTOR_ETFS)
-            if data["Correlation_Proxy"] is not None:
-                _mark_quality(data, "Correlation_Proxy", "yfinance:sector_etfs")
+            if download_us_equities:
+                data["Correlation_Proxy"] = _calculate_sector_correlation(df_close, SECTOR_ETFS)
+                if data["Correlation_Proxy"] is not None:
+                    corr_as_of = _correlation_last_date(df_close, SECTOR_ETFS)
+                    _record_live_quality(
+                        "Correlation_Proxy",
+                        "yfinance:sector_etfs",
+                        present=True,
+                        as_of=corr_as_of,
+                    )
 
-            # Métricas por activo para la decisión final
-            data["Assets"] = {
-                ticker: _calculate_asset_metrics(df_close, ticker)
-                for ticker in DECISION_ASSETS
-            }
-            for ticker, metrics in data["Assets"].items():
-                status = "OK" if metrics.get("price") is not None else "MISSING"
-                _mark_quality(data, f"Assets.{ticker}", f"yfinance:{ticker}", status)
+            # Métricas por activo para la decisión final (solo los solicitados)
+            for ticker in DECISION_ASSETS:
+                if ticker not in requested_tickers:
+                    continue
+                metrics = _calculate_asset_metrics(df_close, ticker)
+                data["Assets"][ticker] = metrics
+                has_price = metrics.get("price") is not None
+                if ticker == "SPY" and has_price:
+                    spy_live = True
+                if ticker not in US_EQUITY_SESSION_ASSETS and has_price:
+                    non_us_fetched = True
+                _record_live_quality(
+                    f"Assets.{ticker}",
+                    f"yfinance:{ticker}",
+                    present=has_price,
+                    as_of=_series_last_date(df_close, ticker),
+                    observed_at=_series_last_observed_at(df_close, ticker),
+                )
 
-            data["RotationAssets"] = {
-                ticker: _calculate_asset_metrics(df_close, ticker)
-                for ticker in ROTATION_ASSETS
-            }
-            for ticker, metrics in data["RotationAssets"].items():
-                status = "OK" if metrics.get("price") is not None else "MISSING"
-                _mark_quality(data, f"RotationAssets.{ticker}", f"yfinance:{ticker}", status)
+            for ticker in ROTATION_ASSETS:
+                if ticker not in requested_tickers:
+                    continue
+                metrics = _calculate_asset_metrics(df_close, ticker)
+                data["RotationAssets"][ticker] = metrics
+                _record_live_quality(
+                    f"RotationAssets.{ticker}",
+                    f"yfinance:{ticker}",
+                    present=metrics.get("price") is not None,
+                    as_of=_series_last_date(df_close, ticker),
+                    observed_at=_series_last_observed_at(df_close, ticker),
+                )
 
-            data["Forex"] = {
-                pair: _calculate_asset_metrics(df_close, ticker)
-                for pair, ticker in FOREX_TICKERS.items()
-            }
             for pair, ticker in FOREX_TICKERS.items():
-                status = "OK" if data["Forex"].get(pair, {}).get("price") is not None else "MISSING"
-                _mark_quality(data, f"Forex.{pair}", f"yfinance:{ticker}", status)
+                if ticker not in requested_tickers:
+                    continue
+                metrics = _calculate_asset_metrics(df_close, ticker)
+                data["Forex"][pair] = metrics
+                has_price = metrics.get("price") is not None
+                if has_price:
+                    non_us_fetched = True
+                _record_live_quality(
+                    f"Forex.{pair}",
+                    f"yfinance:{ticker}",
+                    present=has_price,
+                    as_of=_series_last_date(df_close, ticker),
+                )
 
-            data["GlobalMarkets"] = {
-                region: _calculate_asset_metrics(df_close, ticker)
-                for region, ticker in GLOBAL_MARKET_TICKERS.items()
-            }
             for region, ticker in GLOBAL_MARKET_TICKERS.items():
-                status = "OK" if data["GlobalMarkets"].get(region, {}).get("price") is not None else "MISSING"
-                _mark_quality(data, f"GlobalMarkets.{region}", f"yfinance:{ticker}", status)
+                if ticker not in requested_tickers:
+                    continue
+                metrics = _calculate_asset_metrics(df_close, ticker)
+                data["GlobalMarkets"][region] = metrics
+                has_price = metrics.get("price") is not None
+                if has_price:
+                    non_us_fetched = True
+                _record_live_quality(
+                    f"GlobalMarkets.{region}",
+                    f"yfinance:{ticker}",
+                    present=has_price,
+                    as_of=_series_last_date(df_close, ticker),
+                )
 
-            sparklines = _build_sparklines(df_close)
-            ohlc_charts = _build_ohlc_sparklines(df, df_close)
-            if ohlc_charts:
-                sparklines = {**(sparklines or {}), **ohlc_charts}
-            if sparklines:
-                data["PriceSparklines"] = {**(data.get("PriceSparklines") or {}), **sparklines}
+            spark_tickers = sorted(requested_tickers & _sparkline_universe())
+            if spark_tickers:
+                sparklines = _build_sparklines(df_close, tickers=spark_tickers)
+                ohlc_charts = _build_ohlc_sparklines(df, df_close, tickers=spark_tickers)
+                if ohlc_charts:
+                    sparklines = {**(sparklines or {}), **ohlc_charts}
+                if sparklines:
+                    data["PriceSparklines"] = {**(data.get("PriceSparklines") or {}), **sparklines}
 
-            cross = {
-                "IVV": _close_last(df_close, "IVV"),
-                "USDEUR": _close_last(df_close, "USDEUR=X"),
-            }
-            data["CrossPrices"] = {key: value for key, value in cross.items() if value is not None}
+            cross_updates = dict(data.get("CrossPrices") or {})
+            if "IVV" in requested_tickers:
+                ivv_px = _close_last(df_close, "IVV")
+                if ivv_px is not None:
+                    cross_updates["IVV"] = ivv_px
+            if "USDEUR=X" in requested_tickers:
+                usdeur_px = _close_last(df_close, "USDEUR=X")
+                if usdeur_px is not None:
+                    cross_updates["USDEUR"] = usdeur_px
+            data["CrossPrices"] = cross_updates
 
-            market_live = True
+            if download_us_equities and vix_live and spy_live:
+                us_equity_live = True
+                data["Market_CapturedAt"] = market_captured_at
+            if download_non_us and non_us_fetched:
+                non_us_live = True
             logging.info("Datos de yfinance extraídos.")
         elif not _fast_cache_complete(fast_cache):
             for key in ["VIX", "US10Y", "Correlation_Proxy", "Assets", "Forex"]:
                 _mark_quality(data, key, "yfinance", "ERROR", "sin respuesta a tiempo")
+
+    market_live = us_equity_live or non_us_live
 
     # ─── 1b. Detalle de empresas de rotación (caché independiente) ───
     # Estas empresas alimentan la vista detallada, pero no deben bloquear ni
@@ -1486,59 +2504,106 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
     # fallback si FRED o una fuente secundaria no responden.
     macro_live = not use_slow_cache and (refresh or not have_slow or slow_schema_outdated)
     if macro_live:
+        ref_today = now_utc.date()
+        # Reloj fijo en ejecuciones históricas; en vivo, capturar tras la respuesta.
+        pe_clock_override = now_utc.isoformat(timespec="seconds") if now is not None else None
         try:
             logging.info("Obteniendo PER del S&P 500 (SPY)...")
             pe_data = _fetch_sp500_pe()
-            data.update(pe_data)
-            for key, value in pe_data.items():
-                _mark_quality(data, key, "yfinance:SPY/IVV/VOO", "OK" if value is not None else "MISSING")
+            pe_trail = _finite_float(pe_data.get("PE_Trailing"))
+            pe_fwd = _finite_float(pe_data.get("PE_Forward"))
+            data["PE_Trailing"] = pe_trail if pe_trail is not None and pe_trail > 0 else None
+            _mark_quality(
+                data, "PE_Trailing", YAHOO_FORWARD_PE_SOURCE,
+                "OK" if data["PE_Trailing"] is not None else "MISSING",
+            )
+            if pe_fwd is not None and pe_fwd > 0:
+                cached_pe_date = parse_observation_date(data.get("PE_Forward_Date"))
+                cached_pe_is_dated = (
+                    str(data.get("PE_Forward_Source") or "").lower().startswith("siblis")
+                    and cached_pe_date is not None
+                    and 0 <= (ref_today - cached_pe_date).days <= PE_FORWARD_MAX_AGE_DAYS
+                    and (_finite_float(data.get("PE_Forward")) or 0) > 0
+                    and str(_quality_record(data, "PE_Forward").get("status", "")).upper()
+                    not in {"INVALID", "DISCONTINUED"}
+                )
+                if not cached_pe_is_dated:
+                    data.update(PE_Forward=pe_fwd, PE_Forward_Date=None,
+                                PE_Forward_Source=YAHOO_FORWARD_PE_SOURCE, PE_Forward_Percentile=None)
+                    _mark_quality(
+                        data, "PE_Forward", YAHOO_FORWARD_PE_SOURCE, "UNKNOWN",
+                        "Yahoo no publica fecha de observación; solo referencia", captured_at=pe_clock_override,
+                    )
+                    _mark_quality(data, "PE_Forward_Percentile", YAHOO_FORWARD_PE_SOURCE, "MISSING")
         except Exception as e:
             logging.warning(f"Fallo al obtener PER: {e}")
-            _mark_quality(data, "PE_Trailing", "yfinance:SPY/IVV/VOO", "ERROR", str(e))
-            _mark_quality(data, "PE_Forward", "yfinance:SPY/IVV/VOO", "ERROR", str(e))
+            _mark_quality(data, "PE_Trailing", YAHOO_FORWARD_PE_SOURCE, "ERROR", str(e))
 
         try:
-            if data.get("PE_Forward") is None:
-                logging.info("Obteniendo PER forward desde Siblis (USA Large Cap proxy)...")
-                fwd_data = _fetch_siblis_forward_pe()
-                if fwd_data.get("PE_Forward") is not None:
-                    data.update(fwd_data)
+            logging.info("Obteniendo PER forward desde Siblis (USA Large Cap proxy)...")
+            fwd_data = _fetch_siblis_forward_pe(today=ref_today) or {}
+            fwd_status = str(fwd_data.get("status") or "MISSING").upper()
+            fwd_detail = str(fwd_data.get("detail") or "")
+            siblis_source = "Siblis:USA/pe-forward"
+            if fwd_data.get("PE_Forward") is not None and (
+                fwd_status == "OK" or data.get("PE_Forward") is None
+            ):
+                pe_captured_at = pe_clock_override or _now_utc_iso()
+                for key in PE_FORWARD_FIELDS:
+                    data[key] = fwd_data.get(key)
+                data["PE_Forward_Source"] = data["PE_Forward_Source"] or "Siblis USA Large Cap proxy"
+                for key in ("PE_Forward", "PE_Forward_Percentile"):
                     _mark_quality(
-                        data,
-                        "PE_Forward",
-                        "Siblis:USA/pe-forward",
-                        "OK",
-                        f"Proxy U.S. Large Cap; fecha EOD {fwd_data.get('PE_Forward_Date')}",
+                        data, key, siblis_source, fwd_status if data[key] is not None else "MISSING", fwd_detail,
+                        captured_at=pe_captured_at, as_of=data["PE_Forward_Date"] if data[key] is not None else None,
                     )
-                    if fwd_data.get("PE_Forward_Percentile") is not None:
-                        _mark_quality(data, "PE_Forward_Percentile", "Siblis:USA/pe-forward", "OK")
-                else:
-                    _mark_quality(data, "PE_Forward", "Siblis:USA/pe-forward", "MISSING")
+            elif data.get("PE_Forward") is None:
+                _mark_quality(data, "PE_Forward", siblis_source, fwd_status, fwd_detail)
+                _mark_quality(data, "PE_Forward_Percentile", siblis_source, fwd_status, fwd_detail)
         except Exception as e:
             logging.warning(f"Fallo al obtener PER forward alternativo: {e}")
-            _mark_quality(data, "PE_Forward", "Siblis:USA/pe-forward", "ERROR", str(e))
+            if data.get("PE_Forward") is None:
+                _mark_quality(data, "PE_Forward", "Siblis:USA/pe-forward", "ERROR", str(e))
 
-        # ─── 2b. Tipos 2Y y curva de rendimiento ───
+        # ─── 2b. Tipos 2Y y curva de rendimiento (FRED DGS10 − DGS2, misma sesión; ^TNX solo intradía) ───
         if FRED_API_KEY:
-            logging.info("Descargando tipos 2Y desde FRED...")
-            us2y_obs = _fetch_fred_series("DGS2", limit=5)
-            if us2y_obs:
-                us2y = us2y_obs[0]["value"]
-                data["US2Y"] = us2y
-                data["US2Y_AsOf"] = us2y_obs[0]["date"]
+            logging.info("Descargando tipos 10Y y 2Y desde FRED para la curva...")
+            us10y_fred_obs = _fetch_fred_series("DGS10", limit=10)
+            us2y_obs = _fetch_fred_series("DGS2", limit=10)
+            us2y_clean, us2y_rejected = _sanitize_fred_observations(us2y_obs, today=ref_today)
+            if us2y_clean:
+                data["US2Y"] = us2y_clean[0]["value"]
+                data["US2Y_AsOf"] = us2y_clean[0]["date"]
                 _mark_quality(data, "US2Y", "FRED:DGS2", as_of=data["US2Y_AsOf"])
-                if data.get("US10Y") is not None:
-                    data["Yield_Curve_Spread"] = round(data["US10Y"] - us2y, 2)
-                    _mark_quality(data, "Yield_Curve_Spread", "FRED:DGS2+^TNX", as_of=data["US2Y_AsOf"])
+            elif us2y_rejected > 0:
+                data["US2Y"] = None
+                data["US2Y_AsOf"] = None
+                _mark_quality(data, "US2Y", "FRED:DGS2", "INVALID", "observaciones futuras o inválidas en DGS2")
             else:
-                _mark_quality(data, "Yield_Curve_Spread", "FRED:DGS2", "MISSING")
+                data["US2Y"] = None
+                data["US2Y_AsOf"] = None
+                _mark_quality(data, "US2Y", "FRED:DGS2", "MISSING")
+
+            curve = _compute_yield_curve_spread(us10y_fred_obs, us2y_obs, today=ref_today)
+            data["Yield_Curve_Spread"] = curve["spread"]
+            data["Yield_Curve_AsOf"] = curve["as_of"]
+            _mark_quality(
+                data,
+                "Yield_Curve_Spread",
+                "FRED:DGS10-DGS2",
+                curve["status"],
+                curve["detail"],
+                as_of=curve["as_of"],
+            )
         else:
-            _mark_quality(data, "Yield_Curve_Spread", "FRED:DGS2", "MISSING", "FRED_API_KEY no configurada")
+            _mark_quality(data, "US2Y", "FRED:DGS2", "MISSING", "FRED_API_KEY no configurada")
+            _mark_quality(data, "Yield_Curve_Spread", "FRED:DGS10-DGS2", "MISSING", "FRED_API_KEY no configurada")
 
         # ─── 3. FRED: Masa Monetaria M2 (liquidez) ───
         if FRED_API_KEY:
             logging.info("Descargando M2 (liquidez) desde FRED...")
-            m2_obs = _fetch_fred_series("WM2NS", limit=14)
+            m2_raw = _fetch_fred_series("WM2NS", limit=14)
+            m2_obs, m2_rejected = _sanitize_fred_observations(m2_raw, today=ref_today)
             if m2_obs and len(m2_obs) >= 2:
                 data["M2_Latest"] = m2_obs[0]["value"]
                 data["M2_Previous"] = m2_obs[-1]["value"]
@@ -1550,6 +2615,12 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
                         ((data["M2_Latest"] - data["M2_Previous"]) / data["M2_Previous"]) * 100, 2
                     )
                     _mark_quality(data, "M2_Change_Pct", "FRED:WM2NS", as_of=data["M2_AsOf"])
+            elif not m2_obs and m2_rejected > 0:
+                data["M2_Latest"] = None
+                data["M2_Previous"] = None
+                data["M2_Change_Pct"] = None
+                data["M2_AsOf"] = None
+                _mark_quality(data, "M2_Change_Pct", "FRED:WM2NS", "INVALID", "observaciones futuras o inválidas en WM2NS")
             else:
                 _mark_quality(data, "M2_Change_Pct", "FRED:WM2NS", "MISSING")
         else:
@@ -1559,7 +2630,8 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
         # ─── 4. FRED: IPC / Inflación ───
         if FRED_API_KEY:
             logging.info("Descargando IPC (inflación) desde FRED...")
-            cpi_obs = _fetch_fred_series("CPIAUCSL", limit=24)
+            cpi_raw = _fetch_fred_series("CPIAUCSL", limit=24)
+            cpi_obs, cpi_rejected = _sanitize_fred_observations(cpi_raw, today=ref_today)
             if cpi_obs and len(cpi_obs) >= 2:
                 cpi_changes = _monthly_level_changes(cpi_obs)
                 data["CPI_Latest"] = cpi_changes["latest"]
@@ -1574,6 +2646,11 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
                         "OK" if data.get(key) is not None else "MISSING",
                         as_of=data.get("CPI_AsOf"),
                     )
+            elif not cpi_obs and cpi_rejected > 0:
+                for key in ("CPI_Latest", "CPI_MoM_Pct", "CPI_3M_Annualized_Pct", "CPI_YoY_Pct", "CPI_AsOf"):
+                    data[key] = None
+                for key in ("CPI_MoM_Pct", "CPI_3M_Annualized_Pct", "CPI_YoY_Pct"):
+                    _mark_quality(data, key, "FRED:CPIAUCSL", "INVALID", "observaciones futuras o inválidas en CPIAUCSL")
             else:
                 _mark_quality(data, "CPI_MoM_Pct", "FRED:CPIAUCSL", "MISSING")
                 _mark_quality(data, "CPI_3M_Annualized_Pct", "FRED:CPIAUCSL", "MISSING")
@@ -1604,7 +2681,10 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
                     series_id: executor.submit(_fetch_fred_series, series_id, limit)
                     for series_id, limit in series_limits.items()
                 }
-                gold_series = {series_id: future.result() for series_id, future in futures.items()}
+                gold_series = {
+                    series_id: _sanitize_fred_observations(future.result(), today=ref_today)[0]
+                    for series_id, future in futures.items()
+                }
 
             monthly_specs = (
                 ("CPILFESL", "Core_CPI", "Core_CPI_AsOf"),
@@ -1771,7 +2851,10 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
         # ─── 5. FRED: Liquidez China (M2 YoY) ───
         if FRED_API_KEY:
             logging.info("Descargando M2 China desde FRED...")
-            china_obs = _fetch_fred_series("MYAGM2CNM189N", limit=24)
+            china_raw = _fetch_fred_series("MYAGM2CNM189N", limit=24)
+            china_obs, china_rejected = _sanitize_fred_observations(china_raw, today=ref_today)
+            if china_obs:
+                data["China_M2_AsOf"] = china_obs[0]["date"]
             if china_obs and len(china_obs) >= 13:
                 latest = china_obs[0]["value"]
                 # Buscar por fecha: ~12 meses atrás en lugar de índice fijo
@@ -1783,12 +2866,15 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
                     year_ago = china_obs[12]["value"]
                 if year_ago is not None and year_ago > 0:
                     data["China_M2_YoY_Pct"] = round(((latest - year_ago) / year_ago) * 100, 2)
-                    data["China_M2_AsOf"] = china_obs[0]["date"]
                     _mark_quality(
                         data, "China_M2_YoY_Pct", "FRED:MYAGM2CNM189N", as_of=data["China_M2_AsOf"]
                     )
+            elif not china_obs and china_rejected > 0:
+                data["China_M2_YoY_Pct"] = None
+                data["China_M2_AsOf"] = None
+                _mark_quality(data, "China_M2_YoY_Pct", "FRED:MYAGM2CNM189N", "INVALID", "observaciones futuras o inválidas en MYAGM2CNM189N")
             else:
-                _mark_quality(data, "China_M2_YoY_Pct", "FRED:MYAGM2CNM189N", "MISSING")
+                _mark_quality(data, "China_M2_YoY_Pct", "FRED:MYAGM2CNM189N", "MISSING", as_of=data.get("China_M2_AsOf"))
         else:
             _mark_quality(data, "China_M2_YoY_Pct", "FRED:MYAGM2CNM189N", "MISSING", "FRED_API_KEY no configurada")
 
@@ -1811,6 +2897,7 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
         if key not in data["DataQuality"]:
             _mark_quality(data, key, "unknown", "MISSING")
     _restamp_observation_quality(data)
+    _enforce_macro_observation_freshness(data, now=now_utc)
     sanity_rejected = _apply_cross_sanity(data)
     data["DataQuality"]["snapshot"] = _quality("NEXUS", "OK", captured_at, "snapshot de ejecución")
     macro_freshness = _layer_freshness(
@@ -1820,13 +2907,17 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
         present=have_slow or macro_live,
         ttl=SLOW_MACRO_CACHE_TTL_SECONDS,
     )
-    obs_as_of = max(
-        (
-            value for key, value in data.items()
-            if key.endswith("_AsOf") and isinstance(value, str) and value
-        ),
-        default=None,
-    )
+    valid_macro_dates: list[str] = []
+    macro_ref_today = now_utc.date()
+    for as_of_key, max_age in _ASOF_MAX_AGE_DAYS.items():
+        raw_date = data.get(as_of_key)
+        parsed_date = parse_observation_date(raw_date)
+        if parsed_date is None or parsed_date > macro_ref_today:
+            continue
+        if (macro_ref_today - parsed_date).days > max_age:
+            continue
+        valid_macro_dates.append(parsed_date.isoformat())
+    obs_as_of = max(valid_macro_dates, default=None)
     if obs_as_of:
         macro_freshness["as_of"] = obs_as_of
     company_metrics = data.get("RotationCompanies") or {}
@@ -1850,17 +2941,30 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
     if 0 < company_available < company_total and company_freshness["status"] == "OK":
         company_freshness["status"] = "PARTIAL"
 
+    market_eval = _evaluate_market_cache_state(
+        data,
+        ttl_seconds=market_ttl,
+        now=market_received_at,
+        calendar=calendar,
+        allow_legacy_cache_age=False,
+    )
+    data["Market_AsOf"] = market_eval["as_of"]
+    market_freshness: Dict[str, Any] = {
+        "label": "Mercado",
+        "age_seconds": market_eval["age_seconds"],
+        "status": market_eval["status"],
+        "ttl_seconds": market_eval["ttl_seconds"],
+    }
+    if market_eval.get("as_of"):
+        market_freshness["as_of"] = market_eval["as_of"]
+
     data["Freshness"] = {
-        "market": _layer_freshness(
-            "Mercado",
-            fast_cache,
-            live=market_live,
-            present=have_fast or market_live,
-            ttl=FAST_MARKET_CACHE_TTL_SECONDS,
-        ),
+        "market": market_freshness,
         "macro": macro_freshness,
         "companies": company_freshness,
     }
+    if now is not None:
+        data["_as_of"] = now_utc.isoformat(timespec="seconds")
 
     core_sane = "VIX" not in sanity_rejected and "SPY" not in sanity_rejected
     if market_live and data.get("VIX") is not None and data.get("US10Y") is not None and core_sane:
@@ -1869,7 +2973,7 @@ def fetch_market_data(*, refresh: bool = False) -> Dict[str, Any]:
         if fast_payload:
             _save_tier_cache(
                 FAST_MARKET_CACHE_FILE, fast_payload,
-                captured_at=captured_at, source="yfinance",
+                captured_at=market_captured_at, source="yfinance",
             )
     if macro_live:
         slow_payload = _extract_tier_payload(data, SLOW_CACHE_KEYS)

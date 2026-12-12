@@ -227,6 +227,7 @@ struct MarketAnomaly: Codable { let label: String?; let value: Double?; let titl
 struct DataQualitySummary: Codable {
     let total: Int?; let unhealthy: Int?; let critical: [String]?
     let observations: [String: String]?
+    let statuses: [String: String]?
 }
 
 struct FreshnessLayer: Codable, Identifiable {
@@ -496,11 +497,13 @@ struct Decision: Codable {
     let macroAction: String?
     let operationalAction: String?
     let operationalPauseReason: String?
+    let actionable: Bool?
+    let staleSince: String?
     let assetScores: [String: AssetScore]?
     let scoreBreakdown: [ScoreBreakdownItem]?
 
     enum CodingKeys: String, CodingKey {
-        case action, score, confidence, allocation, rationale
+        case action, score, confidence, allocation, rationale, actionable
         case confidenceBasis = "confidence_basis"
         case confidenceNote = "confidence_note"
         case macroAllocation = "macro_allocation"
@@ -508,6 +511,7 @@ struct Decision: Codable {
         case macroAction = "macro_action"
         case operationalAction = "operational_action"
         case operationalPauseReason = "operational_pause_reason"
+        case staleSince = "stale_since"
         case assetScores = "asset_scores"
         case scoreBreakdown = "score_breakdown"
     }

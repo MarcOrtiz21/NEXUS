@@ -147,9 +147,9 @@ actor NexusAPIClient {
         }
     }
 
-    func fetchNative(persist: Bool, attemptID: UUID? = nil) async throws -> NativeSnapshot {
+    func fetchNative(persist: Bool, attemptID: UUID? = nil, automatic: Bool = false) async throws -> NativeSnapshot {
         let path = persist ? "/api/native/refresh" : "/api/native"
-        let url = try snapshotURL(path, attemptID: persist ? attemptID : nil)
+        let url = try snapshotURL(path, attemptID: persist ? attemptID : nil, automatic: persist && automatic)
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = persist ? "POST" : "GET"
         // Tras días sin abrir, la descarga completa de todas las capas ronda 2-3 min.
@@ -173,13 +173,20 @@ actor NexusAPIClient {
         return try Self.decodeNativeSnapshot(data)
     }
 
-    private func snapshotURL(_ path: String, attemptID: UUID?) throws -> URL {
+    private func snapshotURL(_ path: String, attemptID: UUID?, automatic: Bool = false) throws -> URL {
         guard let relative = URL(string: path, relativeTo: baseURL),
               var components = URLComponents(url: relative.absoluteURL, resolvingAgainstBaseURL: false) else {
             throw NexusAPIError.badURL
         }
+        var items: [URLQueryItem] = []
         if let attemptID {
-            components.queryItems = [URLQueryItem(name: "attempt_id", value: attemptID.uuidString)]
+            items.append(URLQueryItem(name: "attempt_id", value: attemptID.uuidString))
+        }
+        if automatic {
+            items.append(URLQueryItem(name: "automatic", value: "true"))
+        }
+        if !items.isEmpty {
+            components.queryItems = items
         }
         guard let url = components.url else { throw NexusAPIError.badURL }
         return url
@@ -257,6 +264,9 @@ actor NexusAPIClient {
         guard let action = snapshot.decision?.operationalAction, !action.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw invalid("decision.operational_action")
         }
+        guard let actionable = snapshot.decision?.actionable else {
+            throw invalid("decision.actionable")
+        }
         guard let calendarBlocks = snapshot.calendar?.shouldBlock else {
             throw invalid("calendar.should_block")
         }
@@ -267,6 +277,7 @@ actor NexusAPIClient {
         // conocido porque falte la tarjeta que lo explica.
         let isBlocked = calendarBlocks || status.uppercased() == "BLOCKED"
             || snapshot.decision?.operationalPauseReason?.isEmpty == false
+            || !actionable
         if allowsEntry && (isBlocked || snapshot.blockBanner != nil) {
             throw invalid("session_plan.allows_entry", "contradice un bloqueo activo")
         }

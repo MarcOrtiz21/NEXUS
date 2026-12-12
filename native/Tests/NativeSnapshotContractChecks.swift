@@ -18,6 +18,7 @@ enum NativeSnapshotContractChecks {
         try expect(snapshot.calendar?.shouldBlock == true, "calendar.should_block")
         try expect(snapshot.sessionPlan?.allowsEntry == false, "session_plan.allows_entry")
         try expect(snapshot.decision?.operationalAction == "ESPERAR" && snapshot.decision?.score == 58, "decision")
+        try expect(snapshot.decision?.actionable == true && snapshot.decision?.staleSince == nil, "decision.actionable / stale_since")
         try expect(snapshot.settings?.refreshIntervalSeconds == 600 && snapshot.watchlist == ["SPY", "GLD"], "settings / watchlist")
         try expect(snapshot.freshness?.layers?.first(where: { $0.key == "market" })?.ageSeconds == 15, "freshness.layers")
         try expect(snapshot.assets?["SPY"]?.price == 123.45 && snapshot.sparklines?["SPY"]?.first?.value == 123.45, "assets / sparklines")
@@ -75,6 +76,7 @@ enum NativeSnapshotContractChecks {
         try expectRejected(mutate(root, ["session_plan", "allows_entry"], "true"), mentions: "allows_entry")
         try expectRejected(mutate(root, ["session_plan", "allows_entry"], true), mentions: "allows_entry")
         try expectRejected(mutate(root, ["decision", "operational_action"], nil), mentions: "operational_action")
+        try expectRejected(mutate(root, ["decision", "actionable"], nil), mentions: "decision.actionable")
         try expectRejected(mutate(root, ["calendar", "should_block"], NSNull()), mentions: "should_block")
         try expectRejected(mutate(root, ["block_banner"], NSNull()), mentions: "block_banner")
         try expectRejected(mutate(root, ["block_banner", "title"], nil), mentions: "block_banner")
@@ -83,10 +85,58 @@ enum NativeSnapshotContractChecks {
         unblocked["status"] = "HEALTHY"
         unblocked["block_banner"] = NSNull()
         unblocked["calendar"] = ["should_block": false]
-        unblocked["decision"] = ["operational_action": "COMPRAR"]
+        unblocked["decision"] = ["operational_action": "COMPRAR", "actionable": true]
         unblocked["session_plan"] = ["allows_entry": true]
         let allowed = try NexusAPIClient.decodeNativeSnapshot(JSONSerialization.data(withJSONObject: unblocked))
         try expect(allowed.sessionPlan?.allowsEntry == true && allowed.blockBanner == nil, "permiso válido sin bloqueo")
+
+        // Un snapshot con decision.actionable == false nunca puede autorizar entradas ni omitir aviso.
+        var staleContradiction = unblocked
+        staleContradiction["status"] = "UNKNOWN"
+        staleContradiction["decision"] = ["operational_action": "ESPERAR / NO ABRIR", "actionable": false, "stale_since": "2026-10-20"]
+        staleContradiction["session_plan"] = ["allows_entry": true]
+        staleContradiction["block_banner"] = ["severity": "STALE", "title": "Datos del 20 oct — lectura caducada", "guidance": "Sin permiso operativo."]
+        try expectRejected(JSONSerialization.data(withJSONObject: staleContradiction), mentions: "allows_entry")
+
+        var staleWithoutBanner = staleContradiction
+        staleWithoutBanner["session_plan"] = ["allows_entry": false]
+        staleWithoutBanner["block_banner"] = NSNull()
+        try expectRejected(JSONSerialization.data(withJSONObject: staleWithoutBanner), mentions: "block_banner")
+
+        var validStale = staleWithoutBanner
+        validStale["block_banner"] = ["severity": "STALE", "title": "Datos del 20 oct — lectura caducada", "guidance": "Sin permiso operativo."]
+        let decodedStale = try NexusAPIClient.decodeNativeSnapshot(JSONSerialization.data(withJSONObject: validStale))
+        try expect(
+            decodedStale.decision?.actionable == false
+                && decodedStale.decision?.staleSince == "2026-10-20"
+                && decodedStale.sessionPlan?.allowsEntry == false,
+            "lectura caducada válida sin permiso operativo"
+        )
+
+        try expect(snapshot.intelligence?.dataQuality?.statuses != nil, "intelligence.data_quality.statuses")
+        var withMacroQuality = root
+        var intelligence = try object(withMacroQuality["intelligence"])
+        var quality = try object(intelligence["data_quality"])
+        quality["observations"] = [
+            "PE_Forward": "2026-01-16",
+            "China_M2_YoY_Pct": "2019-08-01",
+            "Yield_Curve_Spread": "2026-03-16",
+        ]
+        quality["statuses"] = [
+            "PE_Forward": "STALE",
+            "China_M2_YoY_Pct": "DISCONTINUED",
+            "Yield_Curve_Spread": "OK",
+        ]
+        intelligence["data_quality"] = quality
+        withMacroQuality["intelligence"] = intelligence
+        let decodedMacro = try NexusAPIClient.decodeNativeSnapshot(JSONSerialization.data(withJSONObject: withMacroQuality))
+        try expect(
+            decodedMacro.intelligence?.dataQuality?.observations?["PE_Forward"] == "2026-01-16"
+                && decodedMacro.intelligence?.dataQuality?.statuses?["PE_Forward"] == "STALE"
+                && decodedMacro.intelligence?.dataQuality?.statuses?["China_M2_YoY_Pct"] == "DISCONTINUED"
+                && decodedMacro.intelligence?.dataQuality?.observations?["Yield_Curve_Spread"] == "2026-03-16",
+            "intelligence.data_quality expone observaciones y estados macro"
+        )
         print("Contrato nativo: fixture Python, filas inválidas aisladas y datos operativos estrictos")
     }
 

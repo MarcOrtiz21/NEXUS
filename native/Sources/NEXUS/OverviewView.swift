@@ -9,6 +9,9 @@ struct OverviewView: View {
             if store.snapshot == nil {
                 NexusSkeleton(rows: 4)
             } else {
+                if stalePresentation.isActive {
+                    staleReadingStrip
+                }
                 decisionWorkspace
                 if store.snapshot?.rotationAlignment?.conflict == true {
                     alignmentNotice
@@ -21,6 +24,42 @@ struct OverviewView: View {
     private var decision: Decision? { store.snapshot?.decision }
     private var plan: SessionPlan? { store.snapshot?.sessionPlan }
     private var alignment: RotationAlignment? { store.snapshot?.rotationAlignment }
+    private var stalePresentation: StaleReadingPresentation {
+        PresentationPolicy.staleReadingPresentation(for: store.snapshot, isRefreshing: store.loading)
+    }
+
+    private var staleReadingStrip: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "clock.badge.exclamationmark")
+                .foregroundStyle(NexusTheme.warn)
+            Text(stalePresentation.bannerText)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(NexusTheme.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if stalePresentation.showsProgress {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Actualizando…")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(NexusTheme.muted)
+                }
+            } else {
+                NexusActionButton(title: "Actualizar", systemImage: "arrow.clockwise", role: .prominent) {
+                    Task { await store.refresh(persist: true) }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(NexusTheme.warn.opacity(0.14))
+        .clipShape(RoundedRectangle(cornerRadius: NexusLayout.cardRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: NexusLayout.cardRadius, style: .continuous)
+                .stroke(NexusTheme.warn.opacity(0.45), lineWidth: 1)
+        )
+    }
 
     @ViewBuilder
     private var decisionWorkspace: some View {
@@ -67,8 +106,10 @@ struct OverviewView: View {
             score: plan?.score ?? decision?.score,
             scoreDrivers: plan?.scoreDrivers ?? [],
             assetScores: decision?.assetScores ?? [:],
-            sparklines: store.snapshot?.sparklines ?? [:]
+            sparklines: store.snapshot?.sparklines ?? [:],
+            showsConditionalAllocation: stalePresentation.showsConditionalAllocation
         )
+        .opacity(stalePresentation.cardOpacity)
     }
 
     private var alignmentNotice: some View {
@@ -110,10 +151,8 @@ struct OverviewView: View {
 
     private var freshnessShort: String {
         let statuses = (store.snapshot?.freshness?.layers ?? []).compactMap(\.status)
-        if statuses.contains(where: { $0 == "MISSING" || $0 == "ERROR" }) { return "Huecos" }
-        if statuses.contains("STALE") { return "Caducado" }
-        if statuses.contains("OK") { return "Al día" }
-        return relativeAge(from: store.snapshot?.capturedAtUtc)
+        return PresentationPolicy.freshnessSummaryLabel(statuses: statuses)
+            ?? relativeAge(from: store.snapshot?.capturedAtUtc)
     }
 
     private var calendarCard: some View {
@@ -377,7 +416,7 @@ struct OverviewView: View {
                 }
                 .font(.caption)
             }
-            if !macro.isEmpty, macro != decision?.allocation {
+            if stalePresentation.showsConditionalAllocation, !macro.isEmpty, macro != decision?.allocation {
                 Divider().opacity(0.12)
                 Text("SI SE ABRIERA · peso de cartera")
                     .font(.caption2.weight(.bold))
@@ -623,11 +662,15 @@ struct BlockBannerView: View {
         .foregroundStyle(.white)
         .padding(compact && !expanded ? 10 : 14)
         .background(
-            LinearGradient(
-                colors: [NexusTheme.bad.opacity(0.82), Color.orange.opacity(0.66)],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
+            banner.severity?.uppercased() == "STALE"
+                ? AnyShapeStyle(NexusTheme.warn.opacity(0.84))
+                : AnyShapeStyle(
+                    LinearGradient(
+                        colors: [NexusTheme.bad.opacity(0.82), Color.orange.opacity(0.66)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
         )
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .task(id: banner.countdownSeconds) {

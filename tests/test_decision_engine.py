@@ -22,6 +22,8 @@ def _base_data():
         "US10Y": 3.8,
         "Correlation_Proxy": 0.12,
         "PE_Forward": 17.0,
+        "PE_Forward_Date": "2026-03-16",
+        "DataQuality": {"PE_Forward": {"status": "OK", "as_of": "2026-03-16"}},
         "PE_Trailing": 24.0,
         "M2_Change_Pct": 1.8,
         "CPI_YoY_Pct": 2.6,

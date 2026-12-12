@@ -6,6 +6,7 @@ conclusión operativa trazable: acción, score, confianza y asignación.
 """
 
 from dataclasses import dataclass, asdict
+import math
 from typing import Any, Dict, List
 
 from config import (
@@ -40,7 +41,8 @@ from config import (
     allocation_for_score,
 )
 from logic_engine import MarketStatus
-from decision_intelligence import classify_vix_regime
+from decision_intelligence import classify_vix_regime, format_obs_date, forward_pe_input_is_verified
+from market_calendar import UNVERIFIED_MARKET_LABEL, assess_market_staleness
 from utils import trend_label, weighted_signed
 
 
@@ -80,6 +82,8 @@ class DecisionResult:
     score_breakdown: List[Dict[str, str]] | None = None
     confidence_note: str | None = None
     confidence_reasons: List[str] | None = None
+    actionable: bool = True
+    stale_since: str | None = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -96,6 +100,7 @@ class DecisionEngine:
         sentiment_result: Dict[str, Any] | None = None,
         history_scale: float = 1.0,
         history_reason: str | None = None,
+        calendar: Dict[str, Any] | None = None,
     ):
         self.data = data
         self.status = status
@@ -103,10 +108,14 @@ class DecisionEngine:
         self.sentiment_result = sentiment_result
         self.history_scale = history_scale
         self.history_reason = history_reason
+        self.calendar = calendar or {}
 
     def evaluate(self) -> DecisionResult:
         missing = self._missing_required_inputs()
         inputs_used = self._inputs_used()
+        staleness = assess_market_staleness(self.data)
+        is_stale = bool(staleness["is_stale"])
+        stale_since = staleness["stale_since"]
 
         if missing:
             return DecisionResult(
@@ -123,6 +132,8 @@ class DecisionEngine:
                 operational_action="DATOS INSUFICIENTES",
                 operational_pause_reason="Datos críticos incompletos",
                 macro_allocation=dict(ALLOCATION_EMPTY),
+                actionable=False,
+                stale_since=stale_since,
             )
 
         score, reasons = self._macro_score()
@@ -137,8 +148,29 @@ class DecisionEngine:
         action = macro_action
         confidence = macro_confidence
         operational_pause_reason = None
+        actionable = True
+        calendar_blocked = bool(
+            self.calendar.get("should_block_signals") or self.calendar.get("should_block")
+        )
 
-        if self.status == MarketStatus.BLOCKED:
+        if staleness["reason"] is not None:
+            actionable = False
+            obs_label = format_obs_date(stale_since) or stale_since or "fecha desconocida"
+            base_pause = f"Datos de mercado caducados (desde {obs_label})" if is_stale else UNVERIFIED_MARKET_LABEL
+            if calendar_blocked or self.status == MarketStatus.BLOCKED:
+                operational_pause_reason = (
+                    f"{base_pause} · Filtro de riesgo activo (calendario macro US o sentimiento extremo)"
+                )
+            else:
+                operational_pause_reason = base_pause
+            action = ACTION_ESPERAR
+            confidence = "BAJA"
+            allocation = dict(ALLOCATION_EMPTY)
+            favored_assets = self._favored_assets(allocation)
+            if calendar_blocked:
+                reasons.insert(0, "bloqueo de calendario macro US activo")
+            reasons.insert(0, f"{base_pause}: no se autorizan entradas")
+        elif self.status == MarketStatus.BLOCKED:
             operational_pause_reason = "Filtro de riesgo activo (calendario macro US o sentimiento extremo)"
             action = ACTION_ESPERAR
             confidence = "MEDIA"
@@ -168,6 +200,8 @@ class DecisionEngine:
             operational_pause_reason=operational_pause_reason,
             macro_allocation=macro_allocation,
             score_breakdown=self._score_breakdown(reasons),
+            actionable=actionable,
+            stale_since=stale_since,
         )
 
     def _missing_required_inputs(self) -> List[str]:
@@ -191,7 +225,7 @@ class DecisionEngine:
             "Tendencia": ("momentum",),
             "Noticias": ("sentimiento",),
             "Mercados globales": ("global",),
-            "Riesgo operativo": ("pausada", "filtro"),
+            "Riesgo operativo": ("pausada", "filtro", "caducad", "bloqueo"),
             "Historial": ("muestra reciente",),
         }
         result = []
@@ -200,6 +234,23 @@ class DecisionEngine:
             factor = next((label for label, terms in groups.items() if any(term in lower for term in terms)), "Otros")
             result.append({"factor": factor, "reason": reason})
         return result
+
+    def _valid_numeric(self, key: str) -> float | None:
+        if not forward_pe_input_is_verified(self.data, key):
+            return None
+        quality = self.data.get("DataQuality")
+        if isinstance(quality, dict):
+            item = quality.get(key)
+            if isinstance(item, dict) and str(item.get("status") or "").upper() in {"DISCONTINUED", "INVALID"}:
+                return None
+        value = self.data.get(key)
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            num = float(value)
+        except (TypeError, ValueError):
+            return None
+        return num if math.isfinite(num) else None
 
     def _inputs_used(self) -> List[str]:
         used = []
@@ -212,7 +263,7 @@ class DecisionEngine:
             "M2_Change_Pct": "liquidez M2",
             "CPI_YoY_Pct": "IPC interanual",
         }.items():
-            if self.data.get(key) is not None:
+            if self._valid_numeric(key) is not None:
                 used.append(label)
 
         for asset, metrics in self.data.get("Assets", {}).items():
@@ -250,7 +301,7 @@ class DecisionEngine:
             score -= 18
             reasons.append("tipos en zona restrictiva")
 
-        m2_chg = self.data.get("M2_Change_Pct")
+        m2_chg = self._valid_numeric("M2_Change_Pct")
         if m2_chg is not None:
             if m2_chg > M2_EXPANSION_THRESHOLD:
                 score += 10
@@ -262,7 +313,7 @@ class DecisionEngine:
                 score += 2
                 reasons.append("liquidez M2 estable")
 
-        cpi_yoy = self.data.get("CPI_YoY_Pct")
+        cpi_yoy = self._valid_numeric("CPI_YoY_Pct")
         if cpi_yoy is not None:
             if cpi_yoy < CPI_CONTROLLED_THRESHOLD:
                 score += 8
@@ -274,8 +325,8 @@ class DecisionEngine:
                 score -= 12
                 reasons.append("inflación alta")
 
-        pe_fwd = self.data.get("PE_Forward")
-        pe_trail = self.data.get("PE_Trailing")
+        pe_fwd = self._valid_numeric("PE_Forward")
+        pe_trail = self._valid_numeric("PE_Trailing")
         if pe_fwd is not None:
             if pe_fwd < PE_FORWARD_ATTRACTIVE:
                 score += 6

@@ -49,7 +49,7 @@ def fixture_json() -> str:
             "Assets": {"SPY": {"price": 123.45, "momentum_1m": 1.25}, "GLD": {"price": 45.6}},
             "Forex": {"EURUSD": {"price": 1.125}},
             "Freshness": {
-                "market": {"status": "OK", "age_seconds": 15},
+                "market": {"status": "OK", "age_seconds": 15, "as_of": "2026-01-07"},
                 "macro": {"status": "OK", "age_seconds": 120, "as_of": "2026-01-07"},
                 "companies": {"status": "PARTIAL", "age_seconds": 240, "available": 1, "total": 2},
             },

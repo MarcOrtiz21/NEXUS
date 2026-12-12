@@ -336,6 +336,7 @@ struct NexusStanceCard: View {
     var scoreDrivers: [ScoreDriver] = []
     var assetScores: [String: AssetScore] = [:]
     var sparklines: [String: [SparklinePoint]] = [:]
+    var showsConditionalAllocation: Bool = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -484,8 +485,10 @@ struct NexusStanceCard: View {
                         .frame(width: technicalWidth, alignment: .trailing)
                     Text("AHORA")
                         .frame(width: actionWidth, alignment: .trailing)
-                    Text("SI SE ABRE")
-                        .frame(width: openWidth, alignment: .trailing)
+                    if showsConditionalAllocation {
+                        Text("SI SE ABRE")
+                            .frame(width: openWidth, alignment: .trailing)
+                    }
                 }
             }
             .font(.caption2.weight(.bold))
@@ -516,11 +519,13 @@ struct NexusStanceCard: View {
                             .font(.caption.weight(.bold))
                             .foregroundStyle(NexusTheme.toneColor(leg.now))
                             .frame(width: actionWidth, alignment: .trailing)
-                        Text(openColumn(leg))
-                            .font(.caption.weight(.semibold))
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: openWidth, alignment: .trailing)
-                            .fixedSize(horizontal: false, vertical: true)
+                        if showsConditionalAllocation {
+                            Text(openColumn(leg))
+                                .font(.caption.weight(.semibold))
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: openWidth, alignment: .trailing)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 5) {
@@ -529,7 +534,9 @@ struct NexusStanceCard: View {
                         HStack(alignment: .top, spacing: 12) {
                             Text("Técnica \(technicalLabel(for: leg))").foregroundStyle(technicalColor(for: leg))
                             Text(leg.now ?? "—").foregroundStyle(NexusTheme.toneColor(leg.now))
-                            Text(openColumn(leg)).fixedSize(horizontal: false, vertical: true)
+                            if showsConditionalAllocation {
+                                Text(openColumn(leg)).fixedSize(horizontal: false, vertical: true)
+                            }
                         }.font(.caption2)
                     }
                     Divider().opacity(0.2)

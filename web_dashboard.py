@@ -330,9 +330,11 @@ def api_native_settings(payload: dict) -> JSONResponse:
 
 @app.get("/api/native/refresh")
 @app.post("/api/native/refresh")
-def api_native_refresh(attempt_id: UUID | None = None) -> JSONResponse:
+def api_native_refresh(attempt_id: UUID | None = None, automatic: bool = False) -> JSONResponse:
     """Igual que /api/native pero persistiendo snapshot en historial."""
-    return _snapshot_response(lambda: snapshot_service.get(force=True, export=True, attempt_id=attempt_id))
+    return _snapshot_response(
+        lambda: snapshot_service.get(force=True, export=True, attempt_id=attempt_id, automatic=automatic)
+    )
 
 
 @app.get("/api/native/refresh/latest")

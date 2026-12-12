@@ -106,6 +106,8 @@ def metric_bar(value: float | None, low: float, high: float, width: int = 12) ->
 def build_snapshot(
     use_news: bool = True,
     export: bool = False,
+    *,
+    automatic: bool = False,
 ) -> Dict[str, Any]:
     """
     Construye un snapshot completo de NEXUS.
@@ -121,12 +123,13 @@ def build_snapshot(
     from decision_intelligence import apply_stance_confidence
     from signal_track_record import evaluate_track_record, history_buy_scale
 
-    data = fetch_market_data(refresh=export)
+    data = fetch_market_data(refresh=export, manual=export and not automatic)
     news_items = fetch_news_items(budget_seconds=18.0 if export else 8.0) if use_news else []
 
     logic = LogicEngine(data, news_items=news_items if news_items else None)
     status, alerts = logic.evaluate()
     sentiment_result = getattr(logic, "sentiment_result", None)
+    calendar = getattr(logic, "calendar_result", {}) or {}
     track_record = evaluate_track_record(forward_days=5, limit=80)
     history_scale, history_reason = history_buy_scale(track_record)
     decision = DecisionEngine(
@@ -136,8 +139,8 @@ def build_snapshot(
         sentiment_result=sentiment_result,
         history_scale=history_scale,
         history_reason=history_reason,
+        calendar=calendar,
     ).evaluate()
-    calendar = getattr(logic, "calendar_result", {}) or {}
     apply_stance_confidence(decision, data, calendar)
     rotation = RotationEngine(data).evaluate()
     export_paths = (
@@ -150,6 +153,7 @@ def build_snapshot(
         "captured_at_utc": now_utc_iso(),
         "status": status,
         "status_value": status.value,
+        "status_reason": getattr(logic, "status_reason", None),
         "alerts": alerts,
         "data": data,
         "decision": decision,

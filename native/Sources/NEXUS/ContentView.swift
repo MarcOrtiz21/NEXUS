@@ -94,12 +94,13 @@ struct ContentView: View {
 
     private var mainDetailColumn: some View {
         VStack(spacing: 0) {
-            if store.snapshot?.blockBanner != nil {
-                BlockBannerView(banner: store.snapshot!.blockBanner!, compact: true)
+            if let banner = store.snapshot?.blockBanner,
+               PresentationPolicy.shouldShowTopBlockBanner(banner, isOverview: store.selected == .overview) {
+                BlockBannerView(banner: banner, compact: true)
                     .padding(.horizontal, NexusLayout.pagePadding)
                     .padding(.vertical, 6)
             }
-            if let message = store.errorMessage, !message.isEmpty {
+            if let message = store.errorMessage ?? store.manualRefreshNotice, !message.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(NexusTheme.warn)
@@ -108,7 +109,7 @@ struct ContentView: View {
                         .foregroundStyle(NexusTheme.text)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    if store.canRetryRefresh {
+                    if store.errorMessage != nil && store.canRetryRefresh {
                         NexusActionButton(title: "Reintentar", systemImage: "arrow.clockwise", disabled: store.loading) {
                             Task { await store.retryLastFailure() }
                         }

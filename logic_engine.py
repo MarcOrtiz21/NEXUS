@@ -7,10 +7,13 @@ Cada variable se evalúa de forma independiente.
 
 from enum import Enum
 from datetime import datetime
+import math
 from typing import Dict, Any, List, Tuple
 
 from risk_filters.calendar import check_macro_events
 from risk_filters.sentiment import analyze_headlines, analyze_news_items
+from decision_intelligence import forward_pe_input_is_verified
+from market_calendar import UNVERIFIED_MARKET_REASON, assess_market_staleness, parse_observation_date
 from user_settings import get_setting
 from config import (
     VIX_PANIC_THRESHOLD, VIX_ELEVATED_THRESHOLD, VIX_ACCELERATION_PCT,
@@ -69,16 +72,38 @@ class LogicEngine:
         self.headlines = headlines
         self.news_items = news_items
         self.status = MarketStatus.UNKNOWN
+        self.status_reason: str | None = None
+        self.stale_since: str | None = None
         self.alerts: List[str] = []
         self.calendar_result: Dict[str, Any] = {}
+
+    def _valid_numeric(self, key: str) -> float | None:
+        """Devuelve un valor finito que cumple la calidad exigida por su regla."""
+        if not forward_pe_input_is_verified(self.data, key):
+            return None
+        if key == "China_M2_YoY_Pct" and parse_observation_date(self.data.get("China_M2_AsOf")) is None:
+            return None
+        quality = self.data.get("DataQuality")
+        if isinstance(quality, dict):
+            item = quality.get(key)
+            if isinstance(item, dict) and str(item.get("status") or "").upper() in {"DISCONTINUED", "INVALID"}:
+                return None
+        value = self.data.get(key)
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            num = float(value)
+        except (TypeError, ValueError):
+            return None
+        return num if math.isfinite(num) else None
 
     def _add_data_quality_alerts(self) -> bool:
         """
         Informa huecos de datos y devuelve True si hay datos mínimos para
         emitir un diagnóstico sano, no solo ausencia de alertas.
         """
-        missing_core = [label for key, label in CORE_DATA_FIELDS.items() if self.data.get(key) is None]
-        missing_support = [label for key, label in SUPPORTING_DATA_FIELDS.items() if self.data.get(key) is None]
+        missing_core = [label for key, label in CORE_DATA_FIELDS.items() if self._valid_numeric(key) is None]
+        missing_support = [label for key, label in SUPPORTING_DATA_FIELDS.items() if self._valid_numeric(key) is None]
 
         if missing_core:
             self.alerts.append(
@@ -94,7 +119,7 @@ class LogicEngine:
             )
 
         available_core = len(CORE_DATA_FIELDS) - len(missing_core)
-        return available_core >= 2 and self.data.get("VIX") is not None
+        return available_core >= 2 and self._valid_numeric("VIX") is not None
 
     def evaluate(self) -> Tuple[MarketStatus, List[str]]:
         """Evalúa el estado del mercado. Retorna (MarketStatus, alertas)."""
@@ -149,8 +174,8 @@ class LogicEngine:
                 self.alerts.append(f"⚠️ TIPOS ALTOS: Bono 10Y = {us10y:.2f}%.")
 
         # ─── 5. PER (Múltiplos de Valoración) ───
-        pe_fwd = d.get("PE_Forward")
-        pe_trail = d.get("PE_Trailing")
+        pe_fwd = self._valid_numeric("PE_Forward")
+        pe_trail = self._valid_numeric("PE_Trailing")
         if pe_fwd is not None:
             if pe_fwd > PE_FORWARD_EXPENSIVE:
                 self.alerts.append(f"⚠️ PER FORWARD ELEVADO: {pe_fwd:.1f}x. Expectativas altas.")
@@ -159,7 +184,7 @@ class LogicEngine:
         if pe_trail is not None and pe_trail > PE_TRAILING_HIGH:
             self.alerts.append(f"⚠️ PER TRAILING ALTO: {pe_trail:.1f}x.")
 
-        pe_pct = d.get("PE_Forward_Percentile")
+        pe_pct = self._valid_numeric("PE_Forward_Percentile")
         if pe_pct is not None:
             if pe_pct >= PE_PERCENTILE_HIGH:
                 self.alerts.append(f"⚠️ PER FORWARD CARO vs HISTÓRICO: percentil {pe_pct:.0f}.")
@@ -167,7 +192,7 @@ class LogicEngine:
                 self.alerts.append(f"✅ PER FORWARD BARATO vs HISTÓRICO: percentil {pe_pct:.0f}.")
 
         # ─── 5b. Curva de tipos (2Y-10Y) ───
-        spread = d.get("Yield_Curve_Spread")
+        spread = self._valid_numeric("Yield_Curve_Spread")
         if spread is not None:
             if spread <= YIELD_CURVE_INVERSION_THRESHOLD:
                 self.alerts.append(f"🚨 CURVA INVERTIDA: spread 2Y-10Y = {spread:+.2f} pp.")
@@ -175,7 +200,7 @@ class LogicEngine:
                 self.alerts.append(f"⚠️ CURVA PLANA: spread 2Y-10Y = {spread:+.2f} pp.")
 
         # ─── 6. Liquidez Global (M2) ───
-        m2_chg = d.get("M2_Change_Pct")
+        m2_chg = self._valid_numeric("M2_Change_Pct")
         if m2_chg is not None:
             if m2_chg < M2_CONTRACTION_THRESHOLD:
                 self.alerts.append(f"🚨 CONTRACCIÓN M2: {m2_chg:+.2f}% en 14 semanas. Liquidez cayendo.")
@@ -185,7 +210,7 @@ class LogicEngine:
                 self.alerts.append(f"ℹ️ M2 ESTABLE: {m2_chg:+.2f}% en 14 semanas.")
 
         # ─── 7. Inflación (IPC) ───
-        cpi_yoy = d.get("CPI_YoY_Pct")
+        cpi_yoy = self._valid_numeric("CPI_YoY_Pct")
         if cpi_yoy is not None:
             if cpi_yoy > CPI_HIGH_THRESHOLD:
                 self.alerts.append(f"🚨 INFLACIÓN ALTA: IPC interanual = {cpi_yoy:.1f}%.")
@@ -195,7 +220,7 @@ class LogicEngine:
                 self.alerts.append(f"✅ INFLACIÓN CONTROLADA: IPC interanual = {cpi_yoy:.1f}%.")
 
         # ─── 7b. Liquidez China ───
-        china_m2 = d.get("China_M2_YoY_Pct")
+        china_m2 = self._valid_numeric("China_M2_YoY_Pct")
         if china_m2 is not None:
             if china_m2 >= CHINA_M2_EXPANSION_THRESHOLD:
                 self.alerts.append(f"✅ LIQUIDEZ CHINA EXPANSIVA: M2 YoY = {china_m2:.1f}%.")
@@ -220,6 +245,22 @@ class LogicEngine:
                 as_of = datetime.fromisoformat(str(raw_as_of).replace("Z", "+00:00"))
             except ValueError:
                 as_of = None
+
+        staleness = assess_market_staleness(d, now=as_of)
+        stale_data = bool(staleness["is_stale"])
+        freshness_reason = staleness["reason"]
+        self.stale_since = staleness["stale_since"]
+        self.status_reason = None
+        if stale_data:
+            lag = staleness.get("lag_sessions")
+            lag_txt = f" ({lag} sesiones de retraso)" if isinstance(lag, int) else ""
+            self.alerts.append(
+                f"ℹ️ DATOS DE MERCADO CADUCADOS (stale_data): última sesión {self.stale_since or 'desconocida'}"
+                f"{lag_txt}. No se autorizan entradas hasta actualizar."
+            )
+        elif freshness_reason == UNVERIFIED_MARKET_REASON:
+            self.alerts.append("ℹ️ Vigencia de mercado sin confirmar. No se autorizan entradas hasta actualizar.")
+
         cal = check_macro_events(
             lookahead_days=3,
             lookahead_hours=72,
@@ -281,8 +322,12 @@ class LogicEngine:
 
         # ─── ÁRBOL DE DECISIÓN FINAL ───
         yield_inverted = spread is not None and spread <= YIELD_CURVE_INVERSION_THRESHOLD
-        if calendar_blocked or sentiment_blocked:
+        if freshness_reason is not None:
+            self.status = MarketStatus.UNKNOWN
+            self.status_reason = freshness_reason
+        elif calendar_blocked or sentiment_blocked:
             self.status = MarketStatus.BLOCKED
+            self.status_reason = "calendar_block" if calendar_blocked else "sentiment_block"
         elif is_panic or yield_inverted or (is_vix_accelerating and is_corr_high):
             self.status = MarketStatus.PANIC
         elif is_vix_accelerating or is_corr_high:
@@ -291,6 +336,7 @@ class LogicEngine:
             self.status = MarketStatus.HEALTHY
         else:
             self.status = MarketStatus.UNKNOWN
+            self.status_reason = "missing_core_data"
 
         return self.status, self.alerts
 

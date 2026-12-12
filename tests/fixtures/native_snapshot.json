@@ -16,7 +16,7 @@
     "cache_age_seconds": null,
     "captured_at_utc": "2026-01-08T14:00:00+00:00",
     "exported": false,
-    "snapshot_hash": "a6902dc041243603dda081e4f0618c49139bb03a1848f111028bbd7a1ac51d3f"
+    "snapshot_hash": "eab097d398296b08ed786ed3383773d27344733604285bfe905741d4e7d24185"
   },
   "block_banner": {
     "action_hint": "ESPERAR",
@@ -203,6 +203,7 @@
   },
   "decision": {
     "action": "ESPERAR",
+    "actionable": true,
     "allocation": {
       "CASH": 100
     },
@@ -219,7 +220,8 @@
     },
     "operational_action": "ESPERAR",
     "operational_pause_reason": "Pausa de prueba",
-    "score": 58
+    "score": 58,
+    "stale_since": null
   },
   "forex": {
     "EURUSD": {
@@ -286,12 +288,12 @@
     }
   },
   "freshness": {
-    "headline": "Mercado ahora · Macro 2 min · obs. 7 ene · Empresas 1/2 · 4 min",
+    "headline": "Mercado ahora · ses. 7 ene · Macro 2 min · obs. 7 ene · Empresas 1/2 · 4 min",
     "layers": [
       {
-        "age_label": "ahora",
+        "age_label": "ahora · ses. 7 ene",
         "age_seconds": 15,
-        "as_of": null,
+        "as_of": "2026-01-07",
         "available": null,
         "coverage_pct": null,
         "id": "market",
@@ -1808,16 +1810,17 @@
       "critical": [],
       "observations": {},
       "status_counts": {},
+      "statuses": {},
       "total": 0,
       "unhealthy": 0
     },
     "freshness": {
-      "headline": "Mercado ahora · Macro 2 min · obs. 7 ene · Empresas 1/2 · 4 min",
+      "headline": "Mercado ahora · ses. 7 ene · Macro 2 min · obs. 7 ene · Empresas 1/2 · 4 min",
       "layers": [
         {
-          "age_label": "ahora",
+          "age_label": "ahora · ses. 7 ene",
           "age_seconds": 15,
-          "as_of": null,
+          "as_of": "2026-01-07",
           "available": null,
           "coverage_pct": null,
           "id": "market",

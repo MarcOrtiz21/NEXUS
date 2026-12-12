@@ -134,11 +134,23 @@ struct GlobalView: View {
     }
 
     private var ratesCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let quality = store.snapshot?.intelligence?.dataQuality
+        let curveCaption = PresentationPolicy.yieldCurveCaption(
+            value: store.snapshot?.market?["Yield_Curve_Spread"]?.value,
+            asOf: quality?.observations?["Yield_Curve_Spread"],
+            status: quality?.statuses?["Yield_Curve_Spread"],
+            us2yAsOf: quality?.observations?["US2Y"]
+        )
+        return VStack(alignment: .leading, spacing: 10) {
             NexusSectionHeader(title: "TIPOS E INFLACIÓN", help: "Factores macro que suelen condicionar la valoración y el dólar.")
             NexusKVRow(label: "Bono EE. UU. 10Y", value: number("US10Y", suffix: "%", decimals: 2))
             NexusKVRow(label: "Inflación", value: number("CPI_YoY_Pct", suffix: "%", decimals: 1))
             NexusKVRow(label: "Curva 10Y–2Y", value: number("Yield_Curve_Spread", suffix: " pp", decimals: 2))
+            if let curveCaption {
+                Text(curveCaption)
+                    .font(.caption2)
+                    .foregroundStyle(NexusTheme.muted)
+            }
             Text("Revisa estos factores junto con la tendencia: no constituyen una señal de compra aislada.")
                 .font(.caption)
                 .foregroundStyle(NexusTheme.muted)
@@ -202,14 +214,29 @@ struct GlobalView: View {
     }
 
     private var liquidityCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let quality = store.snapshot?.intelligence?.dataQuality
+        let chinaDisplay = PresentationPolicy.chinaM2Display(
+            value: store.snapshot?.market?["China_M2_YoY_Pct"]?.value,
+            status: quality?.statuses?["China_M2_YoY_Pct"],
+            asOf: quality?.observations?["China_M2_YoY_Pct"]
+        )
+        return VStack(alignment: .leading, spacing: 8) {
             NexusSectionHeader(title: "LIQUIDEZ")
             NexusKVRow(label: "M2 EE. UU.", value: number("M2_Change_Pct", suffix: "%", decimals: 1))
-            NexusKVRow(label: "M2 China", value: number("China_M2_YoY_Pct", suffix: "%", decimals: 1))
-            if let asOf = store.snapshot?.intelligence?.dataQuality?.observations?["M2_Change_Pct"] {
+            NexusKVRow(
+                label: "M2 China",
+                value: chinaDisplay.value,
+                tone: chinaDisplay.isAlert ? NexusTheme.warn : (chinaDisplay.caption != nil ? NexusTheme.muted : NexusTheme.text)
+            )
+            if let chinaCaption = chinaDisplay.caption {
+                Text(chinaCaption)
+                    .font(.caption2)
+                    .foregroundStyle(chinaDisplay.isAlert ? NexusTheme.warn : NexusTheme.muted)
+            }
+            if let asOf = quality?.observations?["M2_Change_Pct"] {
                 Text("Observación FRED \(asOf). No es la hora de captura de NEXUS.")
                     .font(.caption2).foregroundStyle(NexusTheme.muted)
-            } else {
+            } else if chinaDisplay.caption == nil {
                 Text("La liquidez es un contexto macro, no una orden aislada.")
                     .font(.caption2).foregroundStyle(NexusTheme.muted)
             }
@@ -219,9 +246,25 @@ struct GlobalView: View {
     }
 
     private var valuationCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let quality = store.snapshot?.intelligence?.dataQuality
+        let peCaption = PresentationPolicy.forwardPECaption(
+            value: store.snapshot?.market?["PE_Forward"]?.value,
+            asOf: quality?.observations?["PE_Forward"],
+            status: quality?.statuses?["PE_Forward"],
+            referenceDate: PresentationPolicy.parseSnapshotDate(store.snapshot?.capturedAtUtc)
+        )
+        return VStack(alignment: .leading, spacing: 8) {
             NexusSectionHeader(title: "VALORACIÓN USA")
-            NexusKVRow(label: "PER forward", value: number("PE_Forward", decimals: 1))
+            NexusKVRow(
+                label: "PER forward",
+                value: number("PE_Forward", decimals: 1),
+                tone: peCaption?.isStale == true ? NexusTheme.warn : NexusTheme.text
+            )
+            if let peCaption {
+                Text(peCaption.text)
+                    .font(.caption2)
+                    .foregroundStyle(peCaption.isStale ? NexusTheme.warn : NexusTheme.muted)
+            }
             NexusKVRow(label: "Percentil", value: number("PE_Forward_Percentile", suffix: "%", decimals: 0))
             NexusKVRow(label: "PER trailing", value: number("PE_Trailing", decimals: 1))
         }
@@ -663,10 +706,8 @@ struct ReportOverviewContent: View {
 
     private var freshnessShort: String {
         let statuses = (store.snapshot?.freshness?.layers ?? []).compactMap(\.status)
-        if statuses.contains(where: { $0 == "MISSING" || $0 == "ERROR" }) { return "Huecos" }
-        if statuses.contains("STALE") { return "Caducado" }
-        if statuses.contains("OK") { return "Al día" }
-        return relativeAge(from: store.snapshot?.capturedAtUtc)
+        return PresentationPolicy.freshnessSummaryLabel(statuses: statuses)
+            ?? relativeAge(from: store.snapshot?.capturedAtUtc)
     }
 
     private var reevaluationText: String {

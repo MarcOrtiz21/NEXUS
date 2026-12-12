@@ -117,6 +117,9 @@ def _horizon_public(summary: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _summarize_horizon(rows: List[Dict[str, Any]], forward_days: int) -> Dict[str, Any]:
+    # Las lecturas de referencia sirven para auditoría, no como señal ni
+    # como precio de liquidación: su cierre también podría estar caducado.
+    rows = [row for row in rows if row.get("actionable") is not False]
     evaluated: List[Dict[str, Any]] = []
     for idx in range(len(rows) - 1):
         fwd = _forward_return(rows, idx, forward_days)

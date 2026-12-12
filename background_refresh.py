@@ -44,7 +44,7 @@ def engine_alive(session=requests) -> bool:
 
 
 def refresh_via_engine(session=requests) -> str:
-    response = session.post(f"{ENGINE_URL}/api/native/refresh", timeout=REFRESH_TIMEOUT_SECONDS)
+    response = session.post(f"{ENGINE_URL}/api/native/refresh?automatic=true", timeout=REFRESH_TIMEOUT_SECONDS)
     response.raise_for_status()
     return str(response.json().get("captured_at_utc") or "")
 
@@ -52,7 +52,7 @@ def refresh_via_engine(session=requests) -> str:
 def refresh_headless() -> str:
     from native_api import build_native_snapshot
 
-    return str(build_native_snapshot(export=True).get("captured_at_utc") or "")
+    return str(build_native_snapshot(export=True, automatic=True).get("captured_at_utc") or "")
 
 
 def run(session=requests) -> int:

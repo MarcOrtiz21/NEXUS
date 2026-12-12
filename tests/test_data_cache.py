@@ -1,6 +1,8 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 import pandas as pd
 from pathlib import Path
 from unittest.mock import patch
@@ -65,35 +67,46 @@ class TieredCacheTests(unittest.TestCase):
         self.assertEqual(set(result.columns), {"A", "B"})
 
     def test_fast_cache_requires_market_forex_and_gold(self):
+        open_session = datetime(2026, 3, 17, 11, 0, tzinfo=ZoneInfo("America/New_York")).astimezone(timezone.utc)
         fresh = {
             "_cache_age_seconds": 10,
             "schema_version": CACHE_SCHEMA_VERSION,
+            "Market_AsOf": "2026-03-17",
+            "Series_AsOf": dict.fromkeys(("VIX", "Assets.SPY", "Assets.QQQ"), "2026-03-17"),
             "VIX": 15.0,
-            "Assets": {"SPY": {"price": 500.0}, "GLD": {"price": 200.0}},
+            "Assets": {"SPY": {"price": 500.0}, "QQQ": {"price": 430.0}, "GLD": {"price": 200.0}},
             "RotationCompanies": {"AAPL": {"price": 210.0}},
             "Forex": {"EURUSD": {"price": 1.08}},
             "GlobalMarkets": {"Europa": {"price": 40.0}},
         }
-        self.assertTrue(_fast_cache_usable(fresh))
-        self.assertFalse(_fast_cache_usable({"_cache_age_seconds": 10, "schema_version": CACHE_SCHEMA_VERSION, "VIX": 15.0}))
+        self.assertTrue(_fast_cache_usable(fresh, now=open_session))
+        # Sin fecha de observación confirmable no se marca vigente por defecto.
+        undated = {k: v for k, v in fresh.items() if k != "Series_AsOf"}
+        self.assertFalse(_fast_cache_usable(undated, now=open_session))
+        self.assertFalse(_fast_cache_usable({"_cache_age_seconds": 10, "schema_version": CACHE_SCHEMA_VERSION, "Market_AsOf": "2026-03-17", "VIX": 15.0}, now=open_session))
         missing_forex = {
             "_cache_age_seconds": 10,
             "schema_version": CACHE_SCHEMA_VERSION,
+            "Market_AsOf": "2026-03-17",
+            "Series_AsOf": dict.fromkeys(("VIX", "Assets.SPY", "Assets.QQQ"), "2026-03-17"),
             "VIX": 15.0,
-            "Assets": {"SPY": {"price": 500.0}, "GLD": {"price": 200.0}},
+            "Assets": {"SPY": {"price": 500.0}, "QQQ": {"price": 430.0}, "GLD": {"price": 200.0}},
         }
-        self.assertFalse(_fast_cache_usable(missing_forex))
+        self.assertFalse(_fast_cache_usable(missing_forex, now=open_session))
 
     def test_fast_cache_does_not_require_company_detail(self):
+        open_session = datetime(2026, 3, 17, 11, 0, tzinfo=ZoneInfo("America/New_York")).astimezone(timezone.utc)
         fresh = {
             "_cache_age_seconds": 10,
             "schema_version": CACHE_SCHEMA_VERSION,
+            "Market_AsOf": "2026-03-17",
+            "Series_AsOf": dict.fromkeys(("VIX", "Assets.SPY", "Assets.QQQ"), "2026-03-17"),
             "VIX": 15.0,
-            "Assets": {"SPY": {"price": 500.0}, "GLD": {"price": 200.0}},
+            "Assets": {"SPY": {"price": 500.0}, "QQQ": {"price": 430.0}, "GLD": {"price": 200.0}},
             "Forex": {"EURUSD": {"price": 1.08}},
             "GlobalMarkets": {"Europa": {"price": 40.0}},
         }
-        self.assertTrue(_fast_cache_usable(fresh))
+        self.assertTrue(_fast_cache_usable(fresh, now=open_session))
 
     def test_rotation_cache_requires_company_price(self):
         fresh = {
@@ -262,7 +275,7 @@ class TieredCacheTests(unittest.TestCase):
             "_cache_age_seconds": 60 * 60 * 24,
             "VIX": 15.0,
             "US10Y": 4.2,
-            "Assets": {"SPY": {"price": 500.0}, "GLD": {"price": 200.0}},
+            "Assets": {"SPY": {"price": 500.0}, "QQQ": {"price": 430.0}, "GLD": {"price": 200.0}},
             "Forex": {"EURUSD": {"price": 1.08}},
             "GlobalMarkets": {"Europa": {"price": 40.0}},
         }
@@ -294,7 +307,7 @@ class TieredCacheTests(unittest.TestCase):
                         with patch("data_ingestion._fetch_siblis_forward_pe") as siblis:
                             with patch("data_ingestion._save_market_cache"):
                                 with patch("data_ingestion._save_tier_cache"):
-                                    data = fetch_market_data(refresh=False)
+                                    data = fetch_market_data(refresh=False, now=datetime(2026, 3, 17, 15, tzinfo=timezone.utc))
 
         yf.assert_not_called()
         pe.assert_not_called()
@@ -314,12 +327,15 @@ class TieredCacheTests(unittest.TestCase):
             fetch_market_data,
         )
 
+        open_session = datetime(2026, 3, 17, 11, 0, tzinfo=ZoneInfo("America/New_York")).astimezone(timezone.utc)
         fast = {
             "schema_version": CACHE_SCHEMA_VERSION,
             "_cache_age_seconds": 60,
+            "Market_AsOf": "2026-03-17",
+            "Series_AsOf": dict.fromkeys(("VIX", "Assets.SPY", "Assets.QQQ"), "2026-03-17"),
             "VIX": 15.0,
             "US10Y": 4.2,
-            "Assets": {"SPY": {"price": 500.0}, "GLD": {"price": 200.0}},
+            "Assets": {"SPY": {"price": 500.0}, "QQQ": {"price": 430.0}, "GLD": {"price": 200.0}},
             "Forex": {"EURUSD": {"price": 1.08}},
             "GlobalMarkets": {"Europa": {"price": 40.0}},
         }
@@ -353,11 +369,12 @@ class TieredCacheTests(unittest.TestCase):
                                 with patch("data_ingestion._save_tier_cache"):
                                     with patch("data_ingestion._fetch_latest_fred_value") as fred:
                                         with patch("data_ingestion._fetch_fred_series") as fred_series:
-                                            data = fetch_market_data(refresh=True)
+                                            data = fetch_market_data(refresh=True, now=open_session)
 
         self.assertEqual(data["RotationCompanies"]["AAPL"]["price"], 210.0)
         self.assertEqual(data["M2_Change_Pct"], 1.2)
         self.assertEqual(data["Freshness"]["market"]["status"], "OK")
+        self.assertEqual(data["Freshness"]["market"]["age_seconds"], 60)
         self.assertEqual(data["Freshness"]["macro"]["status"], "OK")
         self.assertEqual(data["Freshness"]["companies"]["status"], "STALE")
         pe.assert_not_called()
@@ -422,9 +439,11 @@ class TieredCacheTests(unittest.TestCase):
             fetch_market_data,
         )
 
+        open_session = datetime(2026, 3, 17, 11, 0, tzinfo=ZoneInfo("America/New_York")).astimezone(timezone.utc)
         fast = {
             "schema_version": CACHE_SCHEMA_VERSION,
             "_cache_age_seconds": 60,
+            "Market_AsOf": "2026-03-17",
             "VIX": 15.0,
             "US10Y": 4.2,
             "Assets": {"SPY": {"price": 500.0}, "GLD": {"price": 200.0}},
@@ -441,7 +460,7 @@ class TieredCacheTests(unittest.TestCase):
             "_cache_age_seconds": 10,
             "M2_Change_Pct": 1.2,
             "CPI_YoY_Pct": 2.4,
-            "CPI_AsOf": "2026-07-15",
+            "CPI_AsOf": "2026-02-15",
             "PE_Trailing": 22.0,
         }
 
@@ -468,10 +487,10 @@ class TieredCacheTests(unittest.TestCase):
                                 with patch("data_ingestion._save_tier_cache", side_effect=capture_save):
                                     with patch("data_ingestion._fetch_latest_fred_value"):
                                         with patch("data_ingestion._fetch_fred_series"):
-                                            data = fetch_market_data(refresh=True)
+                                            data = fetch_market_data(refresh=True, now=open_session)
 
         self.assertEqual(data["M2_Change_Pct"], 1.2)
-        self.assertEqual(data["DataQuality"]["CPI_YoY_Pct"]["as_of"], "2026-07-15")
+        self.assertEqual(data["DataQuality"]["CPI_YoY_Pct"]["as_of"], "2026-02-15")
         self.assertNotIn(SLOW_MACRO_CACHE_FILE, saved)
         self.assertNotIn(ROTATION_MARKET_CACHE_FILE, saved)
         company_calls = [
@@ -479,6 +498,111 @@ class TieredCacheTests(unittest.TestCase):
             for call in yf.call_args_list
         ]
         self.assertTrue(any("AAPL" in tickers for tickers in company_calls))
+
+    def test_five_day_cache_marks_unknown_and_non_actionable_while_ten_min_keeps_normal_flow(self):
+        from data_ingestion import (
+            FAST_MARKET_CACHE_FILE,
+            ROTATION_MARKET_CACHE_FILE,
+            SLOW_MACRO_CACHE_FILE,
+            fetch_market_data,
+        )
+        from decision_engine import DecisionEngine
+        from decision_intelligence import build_session_plan
+        from logic_engine import LogicEngine, MarketStatus
+
+        open_tue = datetime(2026, 3, 17, 11, 0, tzinfo=ZoneInfo("America/New_York")).astimezone(timezone.utc)
+        no_cal = {
+            "event_imminent": False,
+            "should_block_signals": False,
+            "events": [],
+            "events_detail": [],
+            "source": "test",
+            "confidence": "HIGH",
+        }
+        base_assets = {
+            "SPY": {"price": 500.0, "ma20": 490.0, "ma50": 480.0, "ma200": 450.0, "momentum_1m": 3.0, "momentum_3m": 8.0, "volatility_20d": 14.0},
+            "QQQ": {"price": 430.0, "ma20": 420.0, "ma50": 410.0, "ma200": 380.0, "momentum_1m": 3.5, "momentum_3m": 9.0, "volatility_20d": 16.0},
+            "TLT": {"price": 92.0, "ma20": 91.0, "ma50": 90.0, "ma200": 89.0, "momentum_1m": 0.5, "momentum_3m": 1.0, "volatility_20d": 10.0},
+            "GLD": {"price": 240.0, "ma20": 235.0, "ma50": 230.0, "ma200": 215.0, "momentum_1m": 2.0, "momentum_3m": 5.0, "volatility_20d": 12.0},
+            "UUP": {"price": 28.0, "ma20": 28.0, "ma50": 28.0, "ma200": 28.0, "momentum_1m": 0.0, "momentum_3m": 0.0, "volatility_20d": 6.0},
+        }
+        slow = {
+            "schema_version": CACHE_SCHEMA_VERSION,
+            "_cache_age_seconds": 60,
+            "M2_Change_Pct": 1.8,
+            "CPI_YoY_Pct": 2.4,
+            "PE_Forward": 17.5,
+            "PE_Trailing": 22.0,
+        }
+        rotation = {
+            "schema_version": CACHE_SCHEMA_VERSION,
+            "_cache_age_seconds": 60,
+            "RotationCompanies": {"AAPL": {"price": 210.0}},
+        }
+
+        def run_pipeline(fast_cache: dict):
+            def load_tier(path):
+                if path == FAST_MARKET_CACHE_FILE:
+                    return dict(fast_cache)
+                if path == ROTATION_MARKET_CACHE_FILE:
+                    return dict(rotation)
+                if path == SLOW_MACRO_CACHE_FILE:
+                    return dict(slow)
+                return {}
+
+            with patch("data_ingestion._load_market_cache", return_value={}):
+                with patch("data_ingestion._load_tier_cache", side_effect=load_tier):
+                    with patch("data_ingestion._yf_download"):
+                        with patch("data_ingestion._save_market_cache"):
+                            with patch("data_ingestion._save_tier_cache"):
+                                with patch("user_settings.get_setting", return_value=600):
+                                    data = fetch_market_data(refresh=False, now=open_tue)
+            with patch("logic_engine.check_macro_events", return_value=no_cal):
+                logic = LogicEngine(data, headlines=[])
+                status, alerts = logic.evaluate()
+            decision = DecisionEngine(data, status, alerts, calendar=logic.calendar_result).evaluate()
+            plan = build_session_plan(decision.to_dict(), logic.calendar_result, {}, {})
+            return logic, status, decision, plan
+
+        # 1) Caché de 5 días -> UNKNOWN (stale_data), actionable=False, sin permiso de entrada
+        stale_5d = {
+            "schema_version": CACHE_SCHEMA_VERSION,
+            "_cache_age_seconds": 5 * 86400,
+            "Series_AsOf": {"VIX": "2026-03-10", "Assets.SPY": "2026-03-10", "Assets.QQQ": "2026-03-10"},
+            "VIX": 14.0,
+            "US10Y": 3.8,
+            "Correlation_Proxy": 0.12,
+            "Assets": base_assets,
+            "Forex": {"EURUSD": {"price": 1.10}},
+            "GlobalMarkets": {"Europa": {"price": 45.0}},
+        }
+        stale_logic, stale_status, stale_decision, stale_plan = run_pipeline(stale_5d)
+        self.assertEqual(stale_status, MarketStatus.UNKNOWN)
+        self.assertEqual(stale_logic.status_reason, "stale_data")
+        self.assertFalse(stale_decision.actionable)
+        self.assertEqual(stale_decision.stale_since, "2026-03-10")
+        self.assertFalse(stale_plan["allows_entry"])
+        self.assertGreater(stale_decision.score, 0)
+
+        # 2) Caché de 10 min (sesión vigente) -> comportamiento normal sin cambios
+        fresh_10m = {
+            "schema_version": CACHE_SCHEMA_VERSION,
+            "_cache_age_seconds": 600,
+            "Series_AsOf": {"VIX": "2026-03-17", "Assets.SPY": "2026-03-17", "Assets.QQQ": "2026-03-17"},
+            "VIX": 14.0,
+            "US10Y": 3.8,
+            "Correlation_Proxy": 0.12,
+            "Assets": base_assets,
+            "Forex": {"EURUSD": {"price": 1.10}},
+            "GlobalMarkets": {"Europa": {"price": 45.0}},
+        }
+        fresh_logic, fresh_status, fresh_decision, fresh_plan = run_pipeline(fresh_10m)
+        self.assertEqual(fresh_status, MarketStatus.HEALTHY)
+        self.assertIsNone(fresh_logic.status_reason)
+        self.assertTrue(fresh_decision.actionable)
+        self.assertIsNone(fresh_decision.stale_since)
+        self.assertEqual(fresh_decision.operational_action, "COMPRAR")
+        self.assertTrue(fresh_plan["allows_entry"])
 
 
 if __name__ == "__main__":

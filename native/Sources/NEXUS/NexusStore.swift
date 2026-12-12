@@ -9,6 +9,7 @@ final class NexusStore: ObservableObject {
     @Published var selected: NavItem = .overview
     @Published var loading = false
     @Published var errorMessage: String?
+    @Published private(set) var manualRefreshNotice: String?
     @Published var engineStatus: String = "Buscando motor…"
     @Published var autoRefresh = true
     /// Fecha real de los datos del snapshot (no la hora de recepción HTTP).
@@ -75,16 +76,11 @@ final class NexusStore: ObservableObject {
         }
     }
 
-    /// Mercado o macro más antiguos que el intervalo: la caché abierta al
-    /// arrancar o tras dormir no debe esperar al siguiente ciclo del timer.
+    /// Mercado o macro caducados o sin confirmar: la caché abierta al arrancar
+    /// o tras dormir no debe esperar al siguiente ciclo del timer, pero un cierre
+    /// de fin de semana vigente (`status == "OK"`) no dispara refresco innecesario.
     var snapshotIsBehind: Bool {
-        guard let layers = snapshot?.freshness?.layers, !layers.isEmpty else { return snapshot == nil }
-        return layers
-            .filter { $0.key == "market" || $0.key == "macro" }
-            .contains { layer in
-                guard let age = layer.ageSeconds else { return layer.status == "MISSING" }
-                return age > refreshIntervalSeconds
-            }
+        PresentationPolicy.isSnapshotBehind(snapshot, refreshIntervalSeconds: refreshIntervalSeconds)
     }
 
     private func observeWake() {
@@ -290,8 +286,16 @@ final class NexusStore: ObservableObject {
     }
 
     func refresh(persist: Bool, automatic: Bool = false) async {
-        let task = refreshCoordinator.request(persist: persist, automatic: automatic) { [weak self] mode in
-            await self?.performRefresh(persist: mode)
+        guard !isShuttingDown else { return }
+        if persist && !automatic {
+            if refreshCoordinator.isAutomaticFullRefreshInFlight {
+                manualRefreshNotice = "Hay una actualización automática en curso. Cuando termine, vuelve a pulsar Actualizar para hacer una descarga completa."
+                return
+            }
+            manualRefreshNotice = nil
+        }
+        let task = refreshCoordinator.request(persist: persist, automatic: automatic) { [weak self] mode, isAutomatic in
+            await self?.performRefresh(persist: mode, automatic: isAutomatic)
         }
         await task?.value
     }
@@ -382,7 +386,7 @@ final class NexusStore: ObservableObject {
         }
     }
 
-    private func performRefresh(persist: Bool) async {
+    private func performRefresh(persist: Bool, automatic: Bool = false) async {
         if errorMessage == Self.timeoutRecoveryPendingMessage { errorMessage = nil }
         loading = true
         defer { loading = false }
@@ -392,7 +396,7 @@ final class NexusStore: ObservableObject {
         do {
             try await ensureEngine()
             attemptStartedAt = Date()
-            let nextSnapshot = try await client.fetchNative(persist: persist, attemptID: attemptID)
+            let nextSnapshot = try await client.fetchNative(persist: persist, attemptID: attemptID, automatic: automatic)
             guard !isShuttingDown, !Task.isCancelled else { return }
             applySnapshot(nextSnapshot)
         } catch {

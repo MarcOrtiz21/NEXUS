@@ -69,7 +69,12 @@ class SnapshotService:
         return None
 
     def get(
-        self, *, force: bool = False, export: bool = False, attempt_id: UUID | None = None
+        self,
+        *,
+        force: bool = False,
+        export: bool = False,
+        attempt_id: UUID | None = None,
+        automatic: bool = False,
     ) -> Dict[str, Any]:
         """Devuelve el snapshot vigente o recalcula uno de forma exclusiva."""
         explicit_refresh = force or export
@@ -114,7 +119,11 @@ class SnapshotService:
             self._in_flight_attempt = attempt_id if export else None
 
         try:
-            snapshot = self._builder(export=export)
+            snapshot = (
+                self._builder(export=export, automatic=True)
+                if automatic
+                else self._builder(export=export)
+            )
         except BaseException:
             with self._condition:
                 self._finish_build_locked()

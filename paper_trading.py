@@ -64,6 +64,8 @@ def update_paper_portfolio(
     """
     Actualiza la cartera virtual según la asignación recomendada por NEXUS.
     """
+    if getattr(decision, "actionable", True) is False:
+        return {}
     path = path or PAPER_PORTFOLIO_JSON
     portfolio = _load_portfolio(path)
     allocation = decision.allocation

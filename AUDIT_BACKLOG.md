@@ -79,7 +79,7 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Test con historial sintético de 60 días y 30 capturas diarias → tamaño de muestra > 0 e independiente ≈ días/5. Test de que una captura sin otra posterior se liquida con la serie de precios. No cambia ninguna señal: solo la medición.
 
-### [ ] 4. Alertas basadas en series que ya no se publican (China M2 es de 2019) · `MEDIDO`
+### [x] 4. Alertas basadas en series que ya no se publican (China M2 es de 2019) · `MEDIDO`
 
 **Qué pasa.** `China_M2_YoY_Pct` viene de FRED `MYAGM2CNM189N`, cuya última observación es `2019-08-01`. Aun así genera «✅ LIQUIDEZ CHINA EXPANSIVA: M2 YoY = 8.2%» (`logic_engine.py` ~L197-203). No existe ningún tope de antigüedad por observación.
 
@@ -90,7 +90,11 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Test: observación de 2019 → valor `None`, sin alerta, calidad `DISCONTINUED`. Test por cadencia en el límite.
 
-### [ ] 5. La capa de mercado sale «caducada» 4 de cada 10 minutos · `MEDIDO`
+**Verificado en 3C.** `CADENCE_MAX_OBSERVATION_AGE_DAYS` (7 / 21 / 75 / 150 días), `MAX_OBSERVATION_AGE_DAYS` y `_enforce_macro_observation_freshness()` en `data_ingestion.py` caducan toda serie macro (en vivo y desde caché) cuya `*_AsOf` supere su cadencia (`None` + `DISCONTINUED` con «última observación AAAA-MM-DD») o tenga fecha futura/inválida (`None` + `INVALID`), excluyéndola de `Freshness.macro.as_of` y del fallback local. `MYAGM2CNM189N` sigue discontinuada en FRED (agosto 2019) sin reemplazo oficial en FRED: se marca «sin fuente vigente», no emite alerta `LIQUIDEZ CHINA` y la app muestra «Sin fuente vigente» en Liquidez. `LogicEngine` y `DecisionEngine` también ignoran explícitamente cualquier clave marcada `DISCONTINUED`/`INVALID`. Verificado en `tests/test_macro_validation.py` y `native/Tests/PresentationChecks.swift`.
+
+**Ajuste tras revisión:** un M2 de China heredado sin fecha también se descarta (`INVALID`); no puede reactivar la alerta de liquidez.
+
+### [x] 5. La capa de mercado sale «caducada» 4 de cada 10 minutos · `MEDIDO`
 
 **Qué pasa.** `FAST_MARKET_CACHE_TTL_SECONDS = 360` (`config.py`) y el usuario refresca cada 600 s (`data/user_settings.json`). Entre el minuto 6 y el 10 la capa es `STALE`, y `refine_stance_confidence` (`decision_intelligence.py` ~L275) baja la confianza un escalón. El comentario de `config.py` ya dice que el TTL debe cubrir el intervalo, pero solo cubre el de 5 min por defecto.
 
@@ -98,7 +102,9 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Test: intervalo 600 s y caché de 500 s → estado `OK`; con 700 s → `STALE`.
 
-### [ ] 6. El motor da estado y plan normales con datos de hace días · `CÓDIGO`
+**Verificado en 3A.** `effective_fast_market_ttl_seconds()` en `data_ingestion.py` calcula `max(360, refresh_interval_seconds + 90)` desde `user_settings.get_setting` y se aplica a `_fast_cache_usable`, a la capa `market` de `Freshness` y a las series rápidas; `SLOW_MACRO_CACHE_TTL_SECONDS` y `ROTATION_MARKET_CACHE_TTL_SECONDS` no cambian. Verificado en `tests/test_market_freshness.py` (intervalo 600 s → TTL 690 s: 500 s `OK`, 700 s `STALE`).
+
+### [x] 6. El motor da estado y plan normales con datos de hace días · `CÓDIGO`
 
 **Qué pasa.** El árbol final de `LogicEngine.evaluate` (`logic_engine.py` ~L283-294) asigna `HEALTHY` si hay «datos mínimos», sin mirar su antigüedad. El 6-nov la app mostró acción, score 35/100 y reparto por activo con datos de 16 días.
 
@@ -108,6 +114,12 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 3. Exponerlo en `native_api.py` (`decision.actionable`, `decision.stale_since`) y en `Models.swift`. La parte visual es el punto 30.
 
 **Hecho cuando.** Test en `tests/test_data_cache.py`: caché de 5 días → `UNKNOWN`, `actionable` falso; caché de 10 min → sin cambios respecto a hoy.
+
+**Verificado en 3B.** `assess_market_staleness()` distingue retraso (más de una sesión ⇒ `stale_data`) de fecha inválida, futura o vigencia sin verificar (`unverified_market_data`). Si conoce la sesión de una serie, el retraso se calcula con esa fecha; la captura solo sirve como respaldo si falta, sin contar dos veces el viernes. `LogicEngine` devuelve `UNKNOWN` en ambos casos y conserva la evaluación de calendario. `DecisionEngine` mantiene el cálculo como referencia, pero devuelve `actionable = false` y «ESPERAR / NO ABRIR» sin autorizar entradas. El motivo se conserva en Resumen, Divisas/Oro y Rotación; el contrato se comprueba en Python y en Swift.
+
+**Persistencia.** Las lecturas no operativas conservan `actionable` y `stale_since` en el historial JSONL para auditoría. No rebalancean la cartera simulada ni entran en la medición de aciertos, ni como inicio de señal ni como cierre futuro. No se modifican archivos históricos existentes ni el formato CSV.
+
+**Regresión.** Pruebas sobre viernes intradía → lunes, fechas futuras e inválidas, calendario fuera de cobertura, cartera y medición de aciertos. La suite Python pasa 351 pruebas.
 
 ### [ ] 7. La cartera simulada registra una «operación» por cada captura · `MEDIDO`
 
@@ -165,7 +177,7 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Verificado en la tanda 1.** Fixture sintético versionable, generado por el constructor real con entradas simuladas. Se reprodujo el rechazo por `news.items.title` antes del cambio; ahora Swift conserva filas válidas y rechaza permisos ausentes, mal tipados o incompatibles con un bloqueo. Se probó también que renombrar `allows_entry` rompe la comprobación Python. Pasan 289 pruebas Python en una copia sin datos locales y los checks nativos.
 
-### [ ] 12. La compilación de la app en GitHub falla · `MEDIDO`
+### [x] 12. La compilación de la app en GitHub falla · `MEDIDO`
 
 **Qué pasa.** El último push (`39560b9`) dejó el flujo en rojo: `native-build` usa `runs-on: macos-14` y GitHub responde «The configuration 'macos-14-arm64-us-default' is not supported». Además avisa de Node 20 obsoleto en `actions/checkout@v4` y `actions/setup-python@v5`.
 
@@ -173,7 +185,7 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** `gh run list --limit 1` muestra el flujo en verde con los dos trabajos.
 
-**Preparado en la tanda 1.** Workflow migrado a `macos-26` con acciones v7. Compilación de release y pruebas nativas verificadas localmente; falta ejecutar ambos trabajos en GitHub Actions tras publicar los cambios con autorización. El punto sigue abierto por esa comprobación.
+**Verificado.** Workflow migrado a `macos-26` con acciones v7. `unit-tests` y `native-build` pasaron en [GitHub Actions para `7d1d35c`](https://github.com/MarcOrtiz21/NEXUS/actions/runs/44383444234).
 
 ---
 
@@ -276,7 +288,7 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Test que simula el fallo de una fuente y lo ve en `/api/status`; el archivo de registro se crea al arrancar.
 
-### [ ] 22. PER forward: se fía del orden de la respuesta y no caduca · `CÓDIGO`
+### [x] 22. PER forward: se fía del orden de la respuesta y no caduca · `CÓDIGO`
 
 **Qué pasa.** `data_ingestion.py` ~L1047-1067 toma `valid_rows[-1]` como dato más reciente sin ordenar por fecha. El 6-nov la fecha mostrada era `2026-09-30`: más de cinco semanas, sin ningún aviso.
 
@@ -284,13 +296,19 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Tests con filas desordenadas y con dato de 60 días.
 
-### [ ] 23. La curva de tipos mezcla dos fuentes con fechas distintas · `REVISIÓN`
+**Verificado en 3C.** `_parse_siblis_forward_pe_rows()` ordena ascendente por fecha parseada, descarta fechas futuras, inválidas y valores `<= 0`/no finitos (también en percentil y caché), y aplica `PE_FORWARD_MAX_AGE_DAYS = 45` (`STALE` visible con antigüedad en días). `decision_intelligence.data_quality_summary` expone `observations["PE_Forward"]` y `statuses["PE_Forward"]`; `Models.swift`, `PresentationPolicy.forwardPECaption`, `GlobalReportViews.swift` y el fixture de contrato muestran siempre fecha y antigüedad (con aviso visual si supera 45 días). Verificado con filas desordenadas, futuras y de 45 / 46 / 60 días en Python y Swift.
+
+**Ajuste tras revisión:** se prioriza el PER fechado y vigente de Siblis. La descarga de Yahoo no certifica una fecha de observación: se muestra como referencia (`UNKNOWN`), incluso si una caché antigua le asignó una fecha. El PER sin verificar o caducado no puntúa ni activa alertas. La caché recupera la lectura como bloque y solo expone un percentil finito entre 0 y 100, de la misma fuente y observación.
+
+### [x] 23. La curva de tipos mezcla dos fuentes con fechas distintas · `REVISIÓN`
 
 **Qué pasa.** `Yield_Curve_Spread` resta el 2 años de FRED (`DGS2`, con su fecha) al 10 años de Yahoo (`^TNX`, último precio). Tras festivos o fines de semana pueden ser de días distintos.
 
 **Cómo hacerlo.** Tomar ambos de FRED (`DGS10` y `DGS2`) para el diferencial y exigir la misma fecha de observación; si difieren en más de 3 días, diferencial `None` con motivo. Mantener `^TNX` solo como nivel intradía.
 
 **Hecho cuando.** Test con fechas desalineadas → diferencial ausente y motivo en calidad.
+
+**Verificado en 3C.** `_compute_yield_curve_spread()` calcula `Yield_Curve_Spread` exclusivamente con FRED `DGS10` y `DGS2` sobre una sesión común (máximo 3 días de desfase entre últimas observaciones y tope diario de 7 días); mantiene `US10Y` desde Yahoo `^TNX` como nivel intradía. Sin sesión común o con desfase > 3 días deja `Yield_Curve_Spread = None` (jamás `0.0`) con motivo en `DataQuality`, sin resucitar diferenciales heredados sin `Yield_Curve_AsOf`. Verificado en `tests/test_macro_validation.py` y `native/Tests/PresentationChecks.swift`.
 
 ### [ ] 24. Noticias: calidad de la muestra y bloqueo por sentimiento · `MEDIDO` / decisión
 
@@ -314,13 +332,17 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Test de `maintenance_warnings` con fecha simulada posterior al fin de cada tabla.
 
-### [ ] 26. La antigüedad no tiene en cuenta si el mercado está abierto · `CÓDIGO`
+### [x] 26. La antigüedad no tiene en cuenta si el mercado está abierto · `CÓDIGO`
 
 **Qué pasa.** La frescura compara contra la hora actual. Un sábado, un cierre del viernes es el dato correcto y aun así aparece como viejo; y se vuelve a descargar todo aunque no pueda haber cambiado.
 
-**Cómo hacerlo.** Función `last_expected_session_close(now)` para la bolsa de EE. UU. (lunes a viernes, 16:00 de Nueva York; festivos a partir de la propia serie descargada: si el último cierre recibido es el último día hábil, está al día). La capa de mercado es `OK` si contiene esa sesión. Con mercado cerrado y sesión ya descargada, saltar la descarga de precios.
+**Cómo hacerlo.** Función `last_expected_session_close(now)` para la sesión regular estadounidense, con festivos y cierres anticipados publicados. Evaluar VIX, SPY y QQQ por separado. Con mercado cerrado, omitir la descarga automática del bloque solo si las tres series troncales tienen evidencia del cierre esperado.
 
-**Hecho cuando.** Tests: sábado con cierre del viernes → `OK`; lunes a las 20:00 con cierre del viernes → `STALE`.
+**Hecho cuando.** Sábado con los tres cierres del viernes confirmados → `OK`; lunes tras el cierre con datos del viernes → `STALE`. Una vela diaria sin hora queda `UNKNOWN` fuera de sesión. Una observación intradía descargada después del cierre no confirma el cierre.
+
+**Verificado en 3A.** `market_calendar.py` separa la fecha de la sesión, la hora de observación y la hora de descarga. Se conserva la hora de observación por serie cuando la fuente la aporta con zona horaria; las cachés antiguas se pueden leer, pero no se presume que un dato con solo fecha corresponda al cierre. Un QQQ ausente o rezagado no se oculta bajo un `OK` del conjunto y se mantiene la descarga automática de recuperación. No cambia el calendario de divisas, oro ni macro. Si se pulsa ⌘R durante un refresco automático activo, se informa de que el manual aún no se ha ejecutado y no se encola otro cálculo.
+
+**Cobertura del calendario.** El calendario por defecto usa los horarios ordinarios publicados para 2025–2028 ([NYSE 2025](https://ir.theice.com/press/news-details/2023/NYSE-Group-Announces-2024-2025-and-2026-Holiday-and-Early-Closings-Calendar/default.aspx), [NYSE 2026–2028](https://www.nyse.com/trade/hours-calendars)) e incorpora el [cierre extraordinario del 9 de enero de 2025](https://ir.theice.com/press/news-details/2024/The-New-York-Stock-Exchange-Will-Close-Markets-on-January-9-to-Honor-the-Passing-of-Former-President-Jimmy-Carter-on-National-Day-of-Mourning/default.aspx). No hay consulta en vivo: los cierres ad hoc nuevos requieren actualizar la lista. Fuera de cobertura el motor marca `UNKNOWN`, no omite la descarga por sesión. Pruebas en `tests/test_market_freshness.py` y `PresentationChecks.swift`.
 
 ### [ ] 27. Yahoo es la única fuente de precios · `CÓDIGO`
 
@@ -350,13 +372,15 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Test de la función de prioridad; capturas a 820, 1280 y 1800 pt con un solo aviso.
 
-### [ ] 30. Los datos caducados se ven igual que los frescos · captura
+### [x] 30. Los datos caducados se ven igual que los frescos · captura
 
 **Qué pasa.** Con 16 días de antigüedad, la acción, el score y el reparto se muestran con el mismo peso; solo hay un «Caducado» pequeño más abajo.
 
 **Cómo hacerlo.** Cuando `decision.actionable` sea falso (punto 6): atenuar la tarjeta principal y el plan, franja «Datos del 20 oct · actualizando…» encima, ocultar el reparto «si se abre», y mantener visible el progreso de la actualización (punto 34).
 
 **Hecho cuando.** Captura con fixture de datos viejos; comprobación en `PresentationChecks.swift` de que el estado activa el modo.
+
+**Verificado en 3B.** `PresentationPolicy.staleReadingPresentation(for:isRefreshing:)` usa únicamente `decision.actionable == false`: en Resumen atenúa la tarjeta y el plan, oculta «SI SE ABRE», conserva el aviso de calendario si está activo y muestra el motivo del motor cuando no hay fecha («Vigencia de mercado sin confirmar»). Verificado con fixtures en `NativeSnapshotContractChecks.swift` y `PresentationChecks.swift`. No se ha hecho inspección visual en la app instalada.
 
 ### [ ] 31. Códigos internos y textos técnicos a la vista · `CÓDIGO`
 

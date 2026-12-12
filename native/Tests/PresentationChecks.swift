@@ -55,9 +55,12 @@ import Darwin
         await verifyRefreshCoalescing()
         try await verifyTimeoutRecovery(fixturePath: CommandLine.arguments[1])
         try await verifyRetryBehavior(fixturePath: CommandLine.arguments[1])
+        try await verifyFreshnessAndAutomaticRefreshPolicy(fixturePath: CommandLine.arguments[1])
+        try verifyStaleReadingPresentation(fixturePath: CommandLine.arguments[1])
+        verifyMacroValidationPresentation()
         try await verifyLoopbackRefusal()
         try await verifyParentLoss()
-        print("Native presentation checks passed: Overview layout, VIX, density, expiry, stale-to-fresh, request reuse, engine ownership, busy 503, refresh coalescing, timeout recovery and retry policy")
+        print("Native presentation checks passed: Overview layout, VIX, density, expiry, stale-to-fresh, request reuse, engine ownership, busy 503, refresh coalescing, timeout recovery, retry policy, market freshness, stale reading mode and macro validation")
     }
 
     @MainActor private static func verifyEngineOwnershipPolicy() async throws {
@@ -1155,6 +1158,157 @@ import Darwin
         }
     }
 
+    @MainActor
+    private static func verifyFreshnessAndAutomaticRefreshPolicy(fixturePath: String) async throws {
+        // 1. Etiqueta corta: UNKNOWN nunca se presenta como «Al día».
+        precondition(PresentationPolicy.freshnessSummaryLabel(statuses: ["OK", "OK"]) == "Al día")
+        precondition(PresentationPolicy.freshnessSummaryLabel(statuses: ["UNKNOWN", "OK"]) == "Sin confirmar")
+        precondition(PresentationPolicy.freshnessSummaryLabel(statuses: ["STALE", "UNKNOWN", "OK"]) == "Caducado")
+        precondition(PresentationPolicy.freshnessSummaryLabel(statuses: ["MISSING", "OK"]) == "Huecos")
+
+        // 2. snapshotIsBehind respeta el estado por sesión (sábado OK con 20 h no está atrasado;
+        // lunes 20:00 STALE aunque ageSeconds == 0 sí está atrasado; UNKNOWN también).
+        let baseData = try Data(contentsOf: URL(fileURLWithPath: fixturePath))
+        let saturdayJSON = String(decoding: baseData, as: UTF8.self)
+            .replacingOccurrences(of: "\"age_seconds\": 15", with: "\"age_seconds\": 72000")
+        let saturdaySnap = try NexusAPIClient.decodeNativeSnapshot(Data(saturdayJSON.utf8))
+        precondition(!PresentationPolicy.isSnapshotBehind(saturdaySnap, refreshIntervalSeconds: 600))
+
+        let staleMarketJSON = String(decoding: baseData, as: UTF8.self)
+            .replacingOccurrences(
+                of: "\"id\": \"market\",\n        \"label\": \"Mercado\",\n        \"status\": \"OK\"",
+                with: "\"id\": \"market\",\n        \"label\": \"Mercado\",\n        \"status\": \"STALE\""
+            )
+        let staleMarketSnap = try NexusAPIClient.decodeNativeSnapshot(Data(staleMarketJSON.utf8))
+        precondition(PresentationPolicy.isSnapshotBehind(staleMarketSnap, refreshIntervalSeconds: 600))
+
+        let unknownMarketJSON = String(decoding: baseData, as: UTF8.self)
+            .replacingOccurrences(
+                of: "\"id\": \"market\",\n        \"label\": \"Mercado\",\n        \"status\": \"OK\"",
+                with: "\"id\": \"market\",\n        \"label\": \"Mercado\",\n        \"status\": \"UNKNOWN\""
+            )
+        let unknownMarketSnap = try NexusAPIClient.decodeNativeSnapshot(Data(unknownMarketJSON.utf8))
+        precondition(PresentationPolicy.isSnapshotBehind(unknownMarketSnap, refreshIntervalSeconds: 600))
+
+        // 3. NexusAPIClient envía automatic=true en refrescos automáticos y lo omite en los manuales.
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [BusyResponseFixture.self]
+        let client = NexusAPIClient(configuration: config)
+        let fixtureText = String(decoding: baseData, as: UTF8.self)
+        let autoID = UUID()
+        let manualID = UUID()
+        BusyResponseFixture.reset(queue: [
+            .http(200, fixtureText, [:]),
+            .http(200, fixtureText, [:]),
+        ])
+        _ = try await client.fetchNative(persist: true, attemptID: autoID, automatic: true)
+        _ = try await client.fetchNative(persist: true, attemptID: manualID, automatic: false)
+        precondition(BusyResponseFixture.requests == [
+            "POST /api/native/refresh?attempt_id=\(autoID.uuidString)&automatic=true",
+            "POST /api/native/refresh?attempt_id=\(manualID.uuidString)",
+        ])
+
+        // 4. Si llega un refresco manual mientras uno automático espera tras una lectura, prevalece manual.
+        let coordinator = SnapshotRefreshCoordinator()
+        var recordedModes: [(Bool, Bool)] = []
+        let first = coordinator.request(persist: false, automatic: false) { persist, automatic in
+            recordedModes.append((persist, automatic))
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        _ = coordinator.request(persist: true, automatic: true) { _, _ in }
+        _ = coordinator.request(persist: true, automatic: false) { _, _ in }
+        await first?.value
+        precondition(recordedModes.count == 2)
+        precondition(recordedModes[0] == (false, false))
+        precondition(recordedModes[1] == (true, false))
+
+        // 5. Con el automático ya en vuelo, el manual no comparte una falsa ejecución
+        // completa y tampoco se encola. Solo una nueva petición explícita lo ejecuta.
+        let auto = coordinator.request(persist: true, automatic: true) { persist, automatic in
+            recordedModes.append((persist, automatic))
+        }!
+        precondition(coordinator.isAutomaticFullRefreshInFlight)
+        let declinedManual = coordinator.request(persist: true) { _, _ in
+            preconditionFailure("Un refresco manual rechazado no se debe encolar")
+        }
+        precondition(declinedManual == nil)
+        await auto.value
+        precondition(!coordinator.isAutomaticFullRefreshInFlight)
+        precondition(recordedModes.count == 3 && recordedModes[2] == (true, true))
+        await coordinator.request(persist: true) { persist, automatic in
+            recordedModes.append((persist, automatic))
+        }?.value
+        precondition(recordedModes.count == 4 && recordedModes[3] == (true, false))
+    }
+
+    private static func verifyStaleReadingPresentation(fixturePath: String) throws {
+        let baseData = try Data(contentsOf: URL(fileURLWithPath: fixturePath))
+        let freshSnap = try NexusAPIClient.decodeNativeSnapshot(baseData)
+        let freshMode = PresentationPolicy.staleReadingPresentation(for: freshSnap, isRefreshing: false)
+        precondition(!freshMode.isActive)
+        precondition(freshMode.showsConditionalAllocation)
+        precondition(freshMode.cardOpacity == 1.0)
+        precondition(PresentationPolicy.shouldShowTopBlockBanner(freshSnap.blockBanner, isOverview: true))
+
+        // 1. Solo datos caducados (sin bloqueo de calendario): atenúa tarjeta, oculta «si se abre»,
+        // muestra franja con fecha y progreso al actualizar, y no duplica el banner superior en Resumen.
+        var root = try JSONSerialization.jsonObject(with: baseData) as! [String: Any]
+        root["status"] = "UNKNOWN"
+        root["calendar"] = ["should_block": false]
+        var decision = root["decision"] as! [String: Any]
+        decision["actionable"] = false
+        decision["stale_since"] = "2026-10-20"
+        decision["operational_pause_reason"] = "Datos de mercado caducados (desde 20 oct)"
+        root["decision"] = decision
+        root["block_banner"] = [
+            "severity": "STALE",
+            "title": "Datos del 20 oct — lectura caducada",
+            "guidance": "Sin permiso operativo hasta actualizar.",
+            "status": "UNKNOWN",
+        ]
+        let staleOnly = try NexusAPIClient.decodeNativeSnapshot(JSONSerialization.data(withJSONObject: root))
+        let staleIdle = PresentationPolicy.staleReadingPresentation(for: staleOnly, isRefreshing: false)
+        precondition(staleIdle.isActive)
+        precondition(!staleIdle.showsConditionalAllocation)
+        precondition(staleIdle.cardOpacity < 1.0)
+        precondition(!staleIdle.showsProgress)
+        precondition(staleIdle.bannerText.contains("Datos del 20 oct"))
+        precondition(!PresentationPolicy.shouldShowTopBlockBanner(staleOnly.blockBanner, isOverview: true))
+        precondition(PresentationPolicy.shouldShowTopBlockBanner(staleOnly.blockBanner, isOverview: false))
+
+        let staleRefreshing = PresentationPolicy.staleReadingPresentation(for: staleOnly, isRefreshing: true)
+        precondition(staleRefreshing.isActive)
+        precondition(staleRefreshing.showsProgress)
+        precondition(staleRefreshing.bannerText == "Datos del 20 oct · actualizando…")
+
+        // Sin fecha verificable no se muestra una fecha inventada ni un reparto.
+        var unverified = root
+        var unverifiedDecision = decision
+        unverifiedDecision.removeValue(forKey: "stale_since")
+        unverifiedDecision["operational_pause_reason"] = "Vigencia de mercado sin confirmar"
+        unverified["decision"] = unverifiedDecision
+        let unverifiedSnap = try NexusAPIClient.decodeNativeSnapshot(JSONSerialization.data(withJSONObject: unverified))
+        let unverifiedMode = PresentationPolicy.staleReadingPresentation(for: unverifiedSnap, isRefreshing: false)
+        precondition(unverifiedMode.isActive && !unverifiedMode.showsConditionalAllocation)
+        precondition(unverifiedMode.bannerText == "Vigencia de mercado sin confirmar · sin permiso operativo")
+
+        // 2. Datos caducados + bloqueo de calendario activo: el motivo de calendario sigue visible en Resumen.
+        var staleAndCalendar = root
+        staleAndCalendar["calendar"] = ["should_block": true, "block_hours": 6]
+        staleAndCalendar["block_banner"] = [
+            "severity": "BLOCK",
+            "title": "Riesgo activo — no forzar entradas",
+            "guidance": "Calendario activo (6h). Datos caducados.",
+            "status": "UNKNOWN",
+            "event_title": "CPI · evento de prueba",
+            "block_hours": 6,
+        ]
+        let combined = try NexusAPIClient.decodeNativeSnapshot(JSONSerialization.data(withJSONObject: staleAndCalendar))
+        let combinedMode = PresentationPolicy.staleReadingPresentation(for: combined, isRefreshing: false)
+        precondition(combinedMode.isActive && !combinedMode.showsConditionalAllocation)
+        precondition(PresentationPolicy.shouldShowTopBlockBanner(combined.blockBanner, isOverview: true))
+    }
+
     private static func verifyLoopbackRefusal() async throws {
         // Pedir un puerto efímero y soltarlo antes de probar el error real
         // de CFNetwork; un socket enlazado sin listen puede dar timeout.
@@ -1242,6 +1396,53 @@ import Darwin
             try await Task.sleep(for: .milliseconds(50))
         }
         throw NexusAPIError.engineUnavailable("El hijo siguió escuchando tras la muerte de su padre Swift.")
+    }
+
+    private static func verifyMacroValidationPresentation() {
+        let ref = PresentationPolicy.parseSnapshotDate("2026-03-17T15:00:00+00:00")!
+
+        // #22 PER forward: fecha y antigüedad siempre visibles; > 45d marcado caducado.
+        let freshPE = PresentationPolicy.forwardPECaption(value: 21.4, asOf: "2026-03-16", status: "OK", referenceDate: ref)
+        precondition(freshPE == ForwardPECaption(text: "Obs. 16 mar (1 d)", isStale: false))
+
+        let todayPE = PresentationPolicy.forwardPECaption(value: 21.4, asOf: "2026-03-17", status: "OK", referenceDate: ref)
+        precondition(todayPE == ForwardPECaption(text: "Obs. 17 mar (hoy)", isStale: false))
+
+        let boundary45 = PresentationPolicy.forwardPECaption(value: 21.0, asOf: "2026-01-31", status: "OK", referenceDate: ref)
+        precondition(boundary45 == ForwardPECaption(text: "Obs. 31 ene (45 d)", isStale: false))
+
+        let boundary46 = PresentationPolicy.forwardPECaption(value: 21.0, asOf: "2026-01-30", status: "STALE", referenceDate: ref)
+        precondition(boundary46 == ForwardPECaption(text: "Caducado · obs. 30 ene (46 d)", isStale: true))
+
+        let stale60 = PresentationPolicy.forwardPECaption(value: 22.3, asOf: "2026-01-16", status: "STALE", referenceDate: ref)
+        precondition(stale60 == ForwardPECaption(text: "Caducado · obs. 16 ene (60 d)", isStale: true))
+
+        let futurePE = PresentationPolicy.forwardPECaption(value: 22.0, asOf: "2026-04-01", status: "OK", referenceDate: ref)
+        precondition(futurePE?.isStale == true && (futurePE?.text.contains("futura") ?? false))
+
+        let invalidPE = PresentationPolicy.forwardPECaption(value: nil, asOf: nil, status: "INVALID", referenceDate: ref)
+        precondition(invalidPE?.isStale == true && (invalidPE?.text.contains("inválido") ?? false))
+
+        let undatedPE = PresentationPolicy.forwardPECaption(value: 22.0, asOf: nil, status: "UNKNOWN", referenceDate: ref)
+        precondition(undatedPE == ForwardPECaption(text: "Solo referencia · fecha de observación sin confirmar", isStale: false))
+
+        // #4 M2 China discontinuado → «Sin fuente vigente» en vez de dato de 2019.
+        let discontinuedChina = PresentationPolicy.chinaM2Display(value: nil, status: "DISCONTINUED", asOf: "2019-08-01")
+        precondition(discontinuedChina.value == "Sin fuente vigente")
+        precondition((discontinuedChina.caption ?? "").contains("1 ago 2019"))
+
+        let missingChina = PresentationPolicy.chinaM2Display(value: nil, status: "MISSING", asOf: nil)
+        precondition(missingChina.value == "—" && missingChina.caption == nil)
+
+        // #23 Curva 10Y–2Y: fecha común o aviso si DGS10/DGS2 están desalineadas.
+        let okCurve = PresentationPolicy.yieldCurveCaption(value: 0.25, asOf: "2026-03-16", status: "OK", us2yAsOf: "2026-03-16")
+        precondition(okCurve == "Curva FRED DGS10–DGS2 · obs. 16 mar.")
+
+        let misalignedCurve = PresentationPolicy.yieldCurveCaption(value: nil, asOf: nil, status: "MISSING", us2yAsOf: "2026-03-13")
+        precondition((misalignedCurve ?? "").contains("sin sesión común"))
+
+        let discontinuedCurve = PresentationPolicy.yieldCurveCaption(value: nil, asOf: "2026-03-01", status: "DISCONTINUED", us2yAsOf: "2026-03-01")
+        precondition((discontinuedCurve ?? "").contains("caducada"))
     }
 }
 

@@ -11,6 +11,23 @@ from config import (
     VIX_ELEVATED_THRESHOLD,
     VIX_PANIC_THRESHOLD,
 )
+from market_calendar import parse_observation_date
+
+
+def forward_pe_input_is_verified(data: Dict[str, Any], key: str) -> bool:
+    """Un PER de referencia no interviene en las reglas operativas."""
+    if key not in {"PE_Forward", "PE_Forward_Percentile"}:
+        return True
+    if parse_observation_date(data.get("PE_Forward_Date")) is None:
+        return False
+    quality = data.get("DataQuality")
+    if not isinstance(quality, dict):
+        return False
+    for metric in {"PE_Forward", key}:
+        item = quality.get(metric)
+        if not isinstance(item, dict) or str(item.get("status", "")).upper() not in {"OK", "FRESH"}:
+            return False
+    return True
 
 
 def _number(data: Dict[str, Any], key: str) -> float | None:
@@ -140,17 +157,27 @@ def data_quality_summary(data: Dict[str, Any]) -> Dict[str, Any]:
         status = str((item or {}).get("status") or "UNKNOWN").upper()
         counts[status] = counts.get(status, 0) + 1
     unhealthy = sum(count for status, count in counts.items() if status not in {"OK", "FRESH"})
+    tracked_keys = ("CPI_YoY_Pct", "M2_Change_Pct", "China_M2_YoY_Pct", "US2Y", "Yield_Curve_Spread", "PE_Forward")
+    observations: Dict[str, str] = {}
+    statuses: Dict[str, str] = {}
+    for key in tracked_keys:
+        item = quality.get(key) or {}
+        as_of = item.get("as_of")
+        if not as_of and key == "PE_Forward":
+            as_of = data.get("PE_Forward_Date")
+        if as_of:
+            observations[key] = str(as_of)
+        status = item.get("status")
+        if status:
+            statuses[key] = str(status).upper()
     return {
         "captured_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "total": len(quality),
         "unhealthy": unhealthy,
         "status_counts": counts,
         "critical": [key for key, item in quality.items() if str((item or {}).get("status")).upper() in {"ERROR", "MISSING"}][:8],
-        "observations": {
-            key: (quality.get(key) or {}).get("as_of")
-            for key in ("CPI_YoY_Pct", "M2_Change_Pct", "China_M2_YoY_Pct", "US2Y")
-            if (quality.get(key) or {}).get("as_of")
-        },
+        "observations": observations,
+        "statuses": statuses,
     }
 
 
@@ -208,6 +235,10 @@ def freshness_layers(data: Dict[str, Any] | None) -> Dict[str, Any]:
             obs = format_obs_date(str(as_of))
             if obs:
                 age_label = f"{age_label} · obs. {obs}" if status != "MISSING" else f"obs. {obs}"
+        elif key == "market" and as_of:
+            obs = format_obs_date(str(as_of))
+            if obs:
+                age_label = f"{age_label} · ses. {obs}" if status != "MISSING" else f"ses. {obs}"
         layers.append({
             "id": key,
             "label": label,
@@ -226,13 +257,13 @@ def freshness_layers(data: Dict[str, Any] | None) -> Dict[str, Any]:
             "label": "Mercado",
             "age_seconds": int(age),
             "age_label": format_age_label(age),
-            "status": "STALE" if age > 120 else "OK",
+            "status": "STALE" if age > 360 else "UNKNOWN",
         }]
     parts = [f"{layer['label']} {layer['age_label']}" for layer in layers]
     statuses = {layer["status"] for layer in layers}
     if "MISSING" in statuses or "ERROR" in statuses:
         tone = "bad"
-    elif "STALE" in statuses or "PARTIAL" in statuses:
+    elif "STALE" in statuses or "PARTIAL" in statuses or "UNKNOWN" in statuses:
         tone = "warn"
     else:
         tone = "good"
@@ -275,6 +306,9 @@ def refine_stance_confidence(
     elif market and market["status"] == "STALE":
         level = _downgrade_confidence(level)
         reasons.append("mercado servido desde caché caducada")
+    elif market and market["status"] == "UNKNOWN":
+        level = _downgrade_confidence(level)
+        reasons.append("sesión de mercado sin confirmar")
     if macro and macro["status"] == "STALE" and _CONFIDENCE_RANK[level] > 0:
         if level == "ALTA":
             level = "MEDIA"
@@ -304,6 +338,15 @@ def refine_stance_confidence(
     if decision.get("missing_inputs"):
         level = "BAJA"
         reasons.append("inputs críticos incompletos")
+
+    if decision.get("actionable") is False:
+        level = "BAJA"
+        stale_since = decision.get("stale_since")
+        if stale_since:
+            obs = format_obs_date(str(stale_since)) or str(stale_since)
+            reasons.append(f"datos de mercado caducados (desde {obs})")
+        elif not decision.get("missing_inputs"):
+            reasons.append("lectura de mercado no vigente")
 
     unique = []
     for reason in reasons:
@@ -499,6 +542,8 @@ def _signed(value: float | None, digits: int = 1) -> str:
 def operational_allows_entry(decision: Dict[str, Any] | None, calendar: Dict[str, Any] | None = None) -> bool:
     decision = decision or {}
     calendar = calendar or {}
+    if decision.get("actionable") is False:
+        return False
     if decision.get("operational_pause_reason"):
         return False
     if calendar.get("should_block") or calendar.get("should_block_signals"):
@@ -761,27 +806,39 @@ def _session_legs(
     decision: Dict[str, Any],
     forex_signal: Dict[str, Any] | None,
     allows_entry: bool,
+    *,
+    actionable: bool = True,
 ) -> List[Dict[str, Any]]:
     """Una fila por activo: qué hacer ahora y qué peso de cartera usaría el modelo."""
     operational = decision.get("allocation") or {}
     macro = decision.get("macro_allocation") or operational
     fx_line = _fx_bias_line(forex_signal)
+    stale_since = decision.get("stale_since")
+    obs_label = format_obs_date(str(stale_since)) if stale_since else None
     legs: List[Dict[str, Any]] = []
 
     if fx_line:
-        buying_fx = allows_entry and fx_line.lower().startswith("comprar")
-        legs.append({
-            "ticker": "EURUSD",
-            "label": "Euro / dólar",
-            "verb": fx_line,
-            "now": "COMPRAR" if buying_fx else "NO ABRIR",
-            "now_weight": None,
-            "open_weight": None,
-            "weight_note": (
+        buying_fx = actionable and allows_entry and fx_line.lower().startswith("comprar")
+        if not actionable:
+            fx_note = (
+                f"Lectura del {obs_label} · no es una instrucción vigente."
+                if obs_label
+                else "Datos críticos incompletos · no es una instrucción vigente."
+            )
+        else:
+            fx_note = (
                 "Sesgo del par, no es un porcentaje de cartera."
                 if not buying_fx
                 else "Orden del par: no usa peso de cartera."
-            ),
+            )
+        legs.append({
+            "ticker": "EURUSD",
+            "label": "Euro / dólar",
+            "verb": fx_line if actionable else "Última lectura del par (no vigente)",
+            "now": "COMPRAR" if buying_fx else "NO ABRIR",
+            "now_weight": None,
+            "open_weight": None,
+            "weight_note": fx_note,
             "kind": "fx",
         })
 
@@ -797,6 +854,30 @@ def _session_legs(
         if now_w <= 0 and open_w <= 0:
             continue
         label = _SESSION_ASSET_LABELS.get(ticker, ticker)
+        if not actionable:
+            if ticker == "CASH":
+                now = "MANTENER"
+                verb = "Liquidez"
+                note = "Sin permiso operativo hasta actualizar los datos."
+            else:
+                now = "NO ABRIR"
+                verb = f"Última lectura de {label} (no vigente)"
+                note = (
+                    f"Datos del {obs_label} · reparto condicional oculto hasta actualizar"
+                    if obs_label
+                    else "Datos críticos incompletos · reparto condicional oculto"
+                )
+            legs.append({
+                "ticker": ticker,
+                "label": label,
+                "verb": verb,
+                "now": now,
+                "now_weight": now_w or None if ticker == "CASH" else None,
+                "open_weight": None,
+                "weight_note": note,
+                "kind": "cash" if ticker == "CASH" else "asset",
+            })
+            continue
         if ticker == "CASH":
             now = "MANTENER"
             verb = "Liquidez"
@@ -843,6 +924,8 @@ def build_session_plan(
     """Veredicto de sesión: qué hacer, qué sesgo hay y si es orden o vigilancia."""
     decision = decision or {}
     calendar = calendar or {}
+    actionable = decision.get("actionable") is not False
+    stale_since = decision.get("stale_since")
     allows_entry = operational_allows_entry(decision, calendar)
     pause = decision.get("operational_pause_reason")
     blocked = bool(calendar.get("should_block") or calendar.get("should_block_signals"))
@@ -855,10 +938,12 @@ def build_session_plan(
     risk_line = _risk_allocation_line(decision.get("macro_allocation") or decision.get("allocation"))
     favored_line = _favored_bias_line(decision)
     equity_bias = risk_line or favored_line
-    legs = _session_legs(decision, forex_signal, allows_entry)
+    legs = _session_legs(decision, forex_signal, allows_entry, actionable=actionable)
 
     upper = operational.upper()
-    if "REDUCIR" in upper or "VENDER" in upper:
+    if not actionable:
+        stance = "ESPERAR"
+    elif "REDUCIR" in upper or "VENDER" in upper:
         stance = "REDUCIR"
     elif allows_entry and "COMPRAR" in upper:
         stance = "COMPRAR"
@@ -866,15 +951,50 @@ def build_session_plan(
         stance = "ESPERAR"
 
     weight_caption = (
-        "El porcentaje es el peso sobre 100 de cartera, no un precio ni un número de contratos. "
-        "Euro/dólar es sesgo del par, no un %."
+        "Lectura no vigente: el reparto condicional está oculto hasta confirmar datos actuales."
+        if not actionable
+        else (
+            "El porcentaje es el peso sobre 100 de cartera, no un precio ni un número de contratos. "
+            "Euro/dólar es sesgo del par, no un %."
+        )
     )
     named = [
         f"{item['label']} {item['open_weight']}%"
         for item in legs
         if item.get("kind") == "asset" and item.get("open_weight")
     ]
-    if stance == "COMPRAR":
+    if not actionable:
+        buy_label = "AHORA"
+        buy = "Nada ahora"
+        sell = "Cualquier entrada nueva"
+        obs_label = format_obs_date(str(stale_since)) if stale_since else None
+        if stale_since:
+            verdict = (
+                f"ESPERAR. Lectura caducada (datos del {obs_label or stale_since}). "
+                "Se conserva el último diagnóstico como referencia, pero el reparto condicional "
+                "no está vigente hasta actualizar."
+            )
+        else:
+            verdict = (
+                f"ESPERAR. {pause or 'Datos críticos incompletos'}; sin permiso operativo ni reparto vigente."
+            )
+        if blocked:
+            next_title = (calendar.get("next_event") or {}).get("title")
+            cal_hours = calendar.get("block_hours")
+            cal_detail = (
+                f"{next_title} ({cal_hours}h)"
+                if next_title and cal_hours is not None
+                else (next_title or (f"ventana {cal_hours}h" if cal_hours is not None else "evento macro"))
+            )
+            verdict = f"{verdict} Bloqueo de calendario activo: {cal_detail}."
+        doing = "Actualizar los datos de mercado antes de evaluar nuevas entradas."
+        avoiding = "No tratar la última lectura ni el score como una orden vigente."
+        changes = (
+            "Actualizar los datos de mercado con una sesión vigente y esperar a que termine el bloqueo de calendario."
+            if blocked
+            else "Actualizar los datos de mercado con una sesión vigente y reevaluar."
+        )
+    elif stance == "COMPRAR":
         buy_label = "COMPRAR"
         buy_parts = [fx_line] if fx_line else []
         buy_parts.extend(named[:3] or ([equity_bias] if equity_bias else []))

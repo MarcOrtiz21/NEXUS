@@ -49,7 +49,7 @@ class BackgroundRefreshTests(unittest.TestCase):
         session = _Session(health=True)
         with mock.patch.object(background_refresh, "refresh_headless") as headless:
             self.assertEqual(background_refresh.run(session), 0)
-        self.assertEqual(session.posts, [f"{background_refresh.ENGINE_URL}/api/native/refresh"])
+        self.assertEqual(session.posts, [f"{background_refresh.ENGINE_URL}/api/native/refresh?automatic=true"])
         headless.assert_not_called()
 
     def test_without_engine_builds_headless(self):
