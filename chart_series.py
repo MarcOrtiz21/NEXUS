@@ -15,6 +15,7 @@ import pandas as pd
 
 from config import CHART_SERIES_CACHE_DIR, CHART_SERIES_CACHE_TTL_SECONDS, CHART_SERIES_POINTS
 from data_ingestion import _ohlc_series, _yf_download
+from rotation_catalog import WITHDRAWN_COMPANIES, provider_symbol, quote_listing
 
 _TICKER_RE = re.compile(r"^[A-Z0-9^][A-Z0-9.^=_-]{0,19}$")
 _ALIASES = {
@@ -34,7 +35,6 @@ _ALIASES = {
     "GC=F": ("XAUUSD", "GC=F"),
     "VIX": ("VIX", "^VIX"),
     "^VIX": ("VIX", "^VIX"),
-    "SSNLF": ("SSNLF", "005930.KS"),
 }
 _YF_FALLBACKS = {
     "XAUUSD": ("GC=F", "XAUUSD=X"),
@@ -49,7 +49,6 @@ _YF_FALLBACKS = {
     "AUDUSD": ("AUDUSD=X",),
     "NZDUSD": ("NZDUSD=X",),
     "VIX": ("^VIX", "VIX"),
-    "SSNLF": ("005930.KS", "SSNLF"),
 }
 _FX_SPOT_TICKERS = frozenset({
     "EURUSD", "USDEUR", "EURCAD", "USDCAD", "GBPUSD",
@@ -107,7 +106,9 @@ def normalize_chart_ticker(raw_ticker: str) -> tuple[str, str]:
     ticker = str(raw_ticker or "").strip().upper()
     if not ticker or not _TICKER_RE.fullmatch(ticker):
         raise ValueError("Ticker no válido")
-    return _ALIASES.get(ticker, (ticker, ticker))
+    if ticker in WITHDRAWN_COMPANIES:
+        raise ValueError(f"Cotización retirada: {ticker} · {WITHDRAWN_COMPANIES[ticker]}")
+    return _ALIASES.get(ticker, (ticker, provider_symbol(ticker)))
 
 
 def validate_chart_request(interval: str = "1d", range_name: str = "1y") -> tuple[str, str]:
@@ -207,6 +208,7 @@ class ChartSeriesService:
             separators=(",", ":"),
         )
         metadata = cached[ticker] or {}
+        listing = quote_listing(ticker)
         return {
             "ticker": ticker,
             "interval": interval,
@@ -218,7 +220,8 @@ class ChartSeriesService:
             "benchmark_status": (
                 "fresh" if self._is_fresh(cached.get("SPY") or {}) else "stale"
             ) if benchmark else None,
-            "instrument": yf_ticker,
+            "instrument": metadata.get("yf_ticker") or yf_ticker,
+            **(listing.metadata() if listing else {}),
             "source": source,
             "status": status,
             "timezone": metadata.get("timezone") or "UTC",
@@ -254,6 +257,7 @@ class ChartSeriesService:
             if (
                 not isinstance(payload, dict)
                 or payload.get("ticker") != ticker
+                or (quote_listing(ticker) and payload.get("yf_ticker") != provider_symbol(ticker))
                 or payload.get("interval") != interval
                 or payload.get("range") != range_name
                 or not isinstance(payload.get("points"), list)
@@ -425,6 +429,9 @@ class ChartSeriesService:
                 data["high"] = 1 / original_low
             if original_high is not None:
                 data["low"] = 1 / original_high
+        listing = quote_listing(ticker)
+        if listing and data.index.tz is not None:
+            data.index = data.index.tz_convert(ZoneInfo(listing.timezone))
         if interval == "4h":
             data = self._aggregate_four_hour(data)
         data["ma20"] = data["close"].rolling(20, min_periods=20).mean()
@@ -524,6 +531,9 @@ class ChartSeriesService:
         tz = getattr(index, "tz", None)
         if tz is not None:
             return str(tz)
+        listing = quote_listing(ticker)
+        if listing:
+            return listing.timezone
         return "UTC" if ticker in _FX_SPOT_TICKERS else "America/New_York"
 
     @staticmethod

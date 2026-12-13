@@ -598,12 +598,14 @@ struct AttributionTextChange: Codable {
 struct Rotation: Codable {
     let state: String?
     let summary: String?
+    let withdrawnCompanies: [String: String]?
     let leadersAvg1m: Double?
     let receiversAvg1m: Double?
     @LossySnapshotRows var themes: [RotationTheme]?
 
     enum CodingKeys: String, CodingKey {
         case state, summary, themes
+        case withdrawnCompanies = "withdrawn_companies"
         case leadersAvg1m = "leaders_avg_1m"
         case receiversAvg1m = "receivers_avg_1m"
     }
@@ -645,6 +647,12 @@ struct RotationCompany: Codable, Identifiable {
     var id: String { ticker ?? name ?? UUID().uuidString }
     let name: String?
     let ticker: String?
+    let instrument: String?
+    let market: String?
+    let currency: String?
+    var listingLabel: String {
+        [instrument ?? ticker, market, currency].compactMap { $0 }.joined(separator: " · ")
+    }
     let price: Double?
     let momentum1m: Double?
     let momentum3m: Double?
@@ -656,7 +664,7 @@ struct RotationCompany: Codable, Identifiable {
     let action: String?
 
     enum CodingKeys: String, CodingKey {
-        case name, ticker, price, trend
+        case name, ticker, instrument, market, currency, price, trend
         case momentum1m = "momentum_1m"
         case momentum3m = "momentum_3m"
         case relative1mVsSpy = "relative_1m_vs_spy"
@@ -753,6 +761,8 @@ struct ChartSeriesPayload: Decodable {
     let benchmarkAsOf: String?
     let benchmarkStatus: String?
     let instrument: String?
+    let market: String?
+    let currency: String?
     let source: String?
     let status: String?
     let revision: String?
@@ -768,7 +778,7 @@ struct ChartSeriesPayload: Decodable {
         case asOf = "as_of"
         case benchmarkAsOf = "benchmark_as_of"
         case benchmarkStatus = "benchmark_status"
-        case instrument
+        case instrument, market, currency
         case marketState = "market_state"
         case dataStatus = "data_status"
     }

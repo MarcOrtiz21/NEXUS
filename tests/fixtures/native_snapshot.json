@@ -16,7 +16,7 @@
     "cache_age_seconds": null,
     "captured_at_utc": "2026-01-08T14:00:00+00:00",
     "exported": false,
-    "snapshot_hash": "eab097d398296b08ed786ed3383773d27344733604285bfe905741d4e7d24185"
+    "snapshot_hash": "bf1a337e885bd15e30825d8572843e07b94362dd78264b1e69216c871ea3df00"
   },
   "block_banner": {
     "action_hint": "ESPERAR",
@@ -2019,6 +2019,9 @@
       {
         "companies": [
           {
+            "currency": "EUR",
+            "instrument": "TEST.MC",
+            "market": "Madrid",
             "name": "Empresa de prueba",
             "price": 23.4,
             "ticker": "TEST"
@@ -2028,7 +2031,10 @@
         "theme": "Sector de prueba",
         "ticker": "XLK"
       }
-    ]
+    ],
+    "withdrawn_companies": {
+      "OLD": "Empresa de prueba retirada"
+    }
   },
   "rotation_alignment": {
     "conflict": false,

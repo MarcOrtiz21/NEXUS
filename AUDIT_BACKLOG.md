@@ -56,7 +56,7 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Test nuevo en `tests/test_data_cache.py`: caché al 96 % con 10 tickers sin precio y `captured_at` viejo → tras `fetch_market_data(refresh=True)` con yfinance simulado se descargan los 289 vivos y cambia `captured_at`. Segundo test: un ticker con 3 fallos no se reintenta dentro de las 24 h.
 
-### [ ] 2. Diez tickers que nunca responden y tres huérfanos en caché · `MEDIDO`
+### [x] 2. Diez tickers que nunca responden y tres huérfanos en caché · `MEDIDO`
 
 **Qué pasa.** Sin precio en todas las pasadas: `CAJ`, `CHL`, `COMM`, `ESALY`, `JNPR`, `MMC`, `MTRS`, `PCRFY`, `RLNIY`, `TEF` (Canon, China Mobile, CommScope, Eisai, Juniper, Marsh McLennan, Munters, Panasonic, Reliance, Telefónica). Además la caché guarda 302 claves frente a 299 del catálogo (`HAFG`, `LPL`, `SSNLF` sobran).
 
@@ -66,6 +66,8 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 3. Al aplicar la caché de rotación, filtrar a `set(ROTATION_COMPANY_TICKERS.values())` para que los huérfanos no vuelvan.
 
 **Hecho cuando.** Cobertura 100 % en vivo (o lista explícita de retirados) y test de que una clave huérfana en caché no aparece en `data["RotationCompanies"]`. Depende del punto 1.
+
+**Verificado en 4B.** [Evidencia de los diez símbolos](docs/ROTATION_LISTINGS.md): nueve cotizaciones con cierres de proveedor y una retirada confirmada (JNPR). Gráficos y Rotación conservan el ID y muestran instrumento, plaza y moneda. Se filtran huérfanos y cotizaciones incompatibles en cachés. Pruebas sintéticas en `tests/test_rotation_listings.py`, contrato Python/Swift y compilación nativa; la integración con la copia de trabajo independiente de 4A sigue pendiente.
 
 ### [x] 3. El historial de aciertos sale vacío aunque hay 277 muestras · `MEDIDO`
 

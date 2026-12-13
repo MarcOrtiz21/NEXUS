@@ -535,7 +535,12 @@ struct NexusSparklineCard: View {
                 Text(LocalizedStringKey(title))
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
-                if focused {
+                if let instrument = series.instrument, let market = series.market, let currency = series.currency {
+                    Text("\(instrument) · \(market) · \(currency)")
+                        .font(.caption2)
+                        .foregroundStyle(NexusTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if focused {
                     Text("En foco")
                         .font(.caption2)
                         .foregroundStyle(NexusTheme.accent)
@@ -1020,7 +1025,8 @@ struct NexusSparklineCard: View {
             items.append(("Última vela de la serie: \(last.date ?? "—") · cierre \(close)", NexusTheme.muted))
         }
         if let instrument = series.instrument {
-            items.append(("Instrumento: \(instrument)", NexusTheme.muted))
+            let quote = [instrument, series.market, series.currency].compactMap { $0 }.joined(separator: " · ")
+            items.append(("Instrumento: \(quote)", NexusTheme.muted))
         }
         if compareSPY, let benchmarkAsOf = series.benchmarkAsOf {
             items.append(("SPY: \(benchmarkAsOf) · \(series.benchmarkStatus ?? "unknown")", NexusTheme.muted))

@@ -64,8 +64,10 @@ def fixture_json() -> str:
             },
         },
         "rotation_dict": {
+            "withdrawn_companies": {"OLD": "Empresa de prueba retirada"},
             "themes": [{"ticker": "XLK", "theme": "Sector de prueba", "score": 62,
-                        "companies": [{"ticker": "TEST", "name": "Empresa de prueba", "price": 23.4}]}],
+                        "companies": [{"ticker": "TEST", "name": "Empresa de prueba", "price": 23.4,
+                                       "instrument": "TEST.MC", "market": "Madrid", "currency": "EUR"}]}],
         },
         "news_items": [
             {"title": "Oro · titular sintético", "source": "Fuente de prueba",

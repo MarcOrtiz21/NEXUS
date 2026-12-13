@@ -18,7 +18,9 @@ from config import (
     ROTATION_LEADER_COUNT_MIN,
 )
 from utils import trend_label, weighted_signed
-from rotation_catalog import ROTATION_COMPANY_TICKERS, ROTATION_THEME_COMPANIES
+from rotation_catalog import (
+    ROTATION_COMPANY_TICKERS, ROTATION_THEME_COMPANIES, WITHDRAWN_COMPANIES, quote_listing,
+)
 
 
 ROTATION_THEMES = [
@@ -220,7 +222,7 @@ class RotationResult:
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
-        data["themes"] = [asdict(theme) for theme in self.themes]
+        data["withdrawn_companies"] = dict(WITHDRAWN_COMPANIES)
         return data
 
 
@@ -290,9 +292,11 @@ class RotationEngine:
                 if company_mom_1m is not None and mom_1m is not None
                 else None
             )
+            listing = quote_listing(company_ticker)
             companies.append({
-                "name": name,
+                "name": listing.display_name if listing and listing.display_name else name,
                 "ticker": company_ticker,
+                **(listing.metadata() if listing else {}),
                 "price": company.get("price"),
                 "momentum_1m": company.get("momentum_1m"),
                 "momentum_3m": company.get("momentum_3m"),

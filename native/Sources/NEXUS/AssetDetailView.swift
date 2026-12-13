@@ -563,7 +563,7 @@ struct AssetDetailView: View {
                 Button { if let ticker = company.ticker { store.showAsset(ticker, themeTicker: parentTheme?.ticker) } } label: {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(company.name ?? company.ticker ?? "—").lineLimit(1)
-                        Text(company.ticker ?? "—").font(.caption2).foregroundStyle(NexusTheme.muted)
+                        Text(company.listingLabel).font(.caption2).foregroundStyle(NexusTheme.muted)
                     }
                 }.buttonStyle(.plain).foregroundStyle(NexusTheme.accent)
                     .help(companyAccessibilityLabel(company))
@@ -603,7 +603,7 @@ struct AssetDetailView: View {
 
     private func companyAccessibilityLabel(_ company: RotationCompany) -> String {
         let name = company.name ?? company.ticker ?? "Empresa"
-        let ticker = company.ticker ?? "sin ticker"
+        let ticker = company.listingLabel
         let score = company.score.map { "score \($0) de 100" } ?? "sin score"
         let signal = companyTechnicalLabel(company.action, allowsEntry: store.snapshot?.sessionPlan?.allowsEntry == true)
         return "\(name), \(ticker), \(signal), \(score)"
@@ -650,6 +650,9 @@ struct AssetDetailView: View {
 
     private var headerSubtitle: String {
         if let company {
+            if company.market != nil {
+                return "\(company.listingLabel) · \(company.name ?? ticker)"
+            }
             return "\(company.name ?? ticker) · \(parentTheme?.theme ?? "Rotación")"
         }
         return score?.label ?? rotationTheme?.theme ?? assetName

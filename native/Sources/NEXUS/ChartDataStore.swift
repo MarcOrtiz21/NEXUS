@@ -21,6 +21,8 @@ struct ChartSeriesState {
     var benchmarkAsOf: String?
     var benchmarkStatus: String?
     var instrument: String?
+    var market: String?
+    var currency: String?
     var source: String?
     var status: String?
     var revision: String?
@@ -149,6 +151,8 @@ final class ChartDataStore: ObservableObject {
                 benchmarkAsOf: payload.benchmarkAsOf,
                 benchmarkStatus: payload.benchmarkStatus,
                 instrument: payload.instrument,
+                market: payload.market,
+                currency: payload.currency,
                 source: payload.source,
                 status: payload.status,
                 revision: payload.revision,

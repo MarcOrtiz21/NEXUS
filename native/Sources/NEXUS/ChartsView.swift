@@ -102,7 +102,7 @@ struct ChartsView: View {
         let nameHits = companies.compactMap { company -> String? in
             guard let ticker = company.ticker else { return nil }
             let name = (company.name ?? "").uppercased()
-            return name.contains(query) ? ticker : nil
+            return name.contains(query) || company.instrument?.hasPrefix(query) == true ? ticker : nil
         }
         catalog = unique(nameHits + catalog)
         return Array(catalog.filter { $0 != heroTicker && ($0.hasPrefix(query) || nameHits.contains($0)) }.prefix(8))
@@ -240,7 +240,7 @@ struct ChartsView: View {
                                     Button {
                                         selectCatalogTicker(ticker)
                                     } label: {
-                                        Text("\(company.name ?? ticker) · \(ticker)")
+                                        Text("\(company.name ?? ticker) · \(company.listingLabel)")
                                     }
                                 }
                             }
@@ -802,7 +802,7 @@ struct ChartsView: View {
                 return "\(theme.theme ?? ticker) · \(ticker)"
             }
             if let company = snapshot?.rotation?.themes?.flatMap({ $0.companies ?? [] }).first(where: { $0.ticker == ticker }) {
-                return "\(company.name ?? ticker) · \(ticker)"
+                return "\(company.name ?? ticker) · \(company.listingLabel)"
             }
             return ticker
         }

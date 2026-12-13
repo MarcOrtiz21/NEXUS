@@ -42,6 +42,15 @@ enum NativeSnapshotContractChecks {
         let trackJSON = try object(root["track_record"])
         try expect(trackJSON["samples"] == nil && trackJSON["pending_samples"] == nil, "sin detalle en /api/native")
 
+        let company = snapshot.rotation?.themes?.first?.companies?.first
+        try expect(company?.id == "TEST" && company?.listingLabel == "TEST.MC · Madrid · EUR", "ID estable y cotización local")
+        try expect(snapshot.rotation?.withdrawnCompanies?["OLD"] != nil, "retirada fuera de cobertura")
+        let chart = try JSONDecoder().decode(ChartSeriesPayload.self, from: Data(
+            #"{"ticker":"TEST","instrument":"TEST.MC","market":"Madrid","currency":"EUR","points":[]}"#.utf8
+        ))
+        try expect(chart.instrument == company?.instrument && chart.market == company?.market && chart.currency == company?.currency,
+                   "Gráficos y Rotación comparten cotización y moneda")
+
         let news = try object(root["news"])
         let titles = snapshot.news?.items?.map(\.title)
         let rows = try array(news["items"])

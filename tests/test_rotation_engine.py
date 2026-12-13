@@ -97,7 +97,7 @@ class RotationEngineTests(unittest.TestCase):
         self.assertEqual(apple["relative_1m_vs_theme"], 2.0)
         self.assertEqual(xlk.price, 100.0)
 
-    def test_each_theme_exposes_fifteen_companies_with_action_indicator(self):
+    def test_each_theme_exposes_active_companies_with_action_indicator(self):
         data = {
             "Assets": {"SPY": _asset(mom1=1.0)},
             "RotationAssets": {theme["ticker"]: _asset(mom1=1.0) for theme in __import__("rotation_engine").ROTATION_THEMES},
@@ -105,11 +105,11 @@ class RotationEngineTests(unittest.TestCase):
         }
         result = RotationEngine(data).evaluate()
 
-        self.assertTrue(all(len(theme.companies) == 15 for theme in result.themes))
-        self.assertTrue(all(
-            len({company["ticker"] for company in theme.companies}) == 15
-            for theme in result.themes
-        ))
+        for theme in result.themes:
+            # FIVG perdió JNPR; no se inventa una sustitución para rellenar la tabla.
+            expected = 14 if theme.ticker == "FIVG" else 15
+            self.assertEqual(len(theme.companies), expected)
+            self.assertEqual(len({company["ticker"] for company in theme.companies}), expected)
         self.assertTrue(all(company["action"] == "SIN DATOS" for company in result.themes[0].companies))
         self.assertTrue(any(theme.ticker == "EWP" and theme.theme == "España / IBEX" for theme in result.themes))
 
