@@ -248,6 +248,8 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Línea nueva < 8 KB; test de que dos exportaciones idénticas dejan una sola línea; el compactador conserva `captured_at`, acción, score, reparto y precios de todas las filas.
 
+**Parte técnica verificada (#16).** Con catálogo sintético completo: 80.682 → 3.560 B por línea. No se duplican JSONL/CSV dentro de la misma sesión, incluidas sesiones cortas, salvo cambios de acción, permiso, bloqueo, score, precios o reparto. `scripts/compact_history.py` simula por defecto, solo `--apply` hace copia y sustitución; validado exclusivamente sobre datos temporales. Conserva todas las filas heredadas y su calibración. **Pendiente: decisión de retención.** No se han compactado datos reales.
+
 ### [ ] 17. El historial completo se lee cinco veces por instantánea · `MEDIDO`
 
 **Qué pasa.** `load_history_jsonl` recorre el archivo entero aunque se pida `limit`; por instantánea hay 5 lecturas completas (2.911 `json.loads`, 0,56 s hoy y creciendo): `native_api.py` ~L257-259 y ~L289, y `utils.py` ~L130.
