@@ -411,7 +411,7 @@ class StaleOperationalPermissionTests(unittest.TestCase):
         self.assertFalse(decision.actionable)
         self.assertIsNone(decision.stale_since)
 
-    @patch("native_api.evaluate_track_record", return_value={})
+    @patch("native_api.evaluate_session_track_record", return_value={})
     @patch("native_api.summarize_paper_trading", return_value={"benchmark_valid": True})
     @patch("native_api.load_history_period", return_value=[])
     @patch("native_api.load_history_jsonl", return_value=[])

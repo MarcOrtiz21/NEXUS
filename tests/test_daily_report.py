@@ -28,10 +28,14 @@ class DailyReportTests(unittest.TestCase):
             "rotation": {"state": "ROTACION", "leaders_avg_1m": 2.0, "receivers_avg_1m": 3.0},
         }
         with patch("daily_report.summarize_paper_trading", return_value={"total_return_pct": 1.0, "benchmark_return_pct": 0.5, "alpha_vs_spy_pct": 0.5}):
-            with patch("daily_report.evaluate_track_record", return_value={"sample_size": 3, "macro_buy_hit_rate_pct": 66.0}):
+            track = {"window_days": 180, "forward_horizons": {"5": {
+                "sample_size": 3, "independent_sample_size": 1, "pending_count": 2, "macro_buy_hit_rate_pct": 66.0,
+            }}}
+            with patch("daily_report.evaluate_session_track_record", return_value=track):
                 report = build_daily_report(snapshot)
         self.assertIn("INFORME DIARIO NEXUS", report["text"])
         self.assertIn("PAPER TRADING", report["text"])
+        self.assertIn("5 sesiones SPY: 3 evaluadas, 1 no solapadas, 2 pendientes", report["text"])
         self.assertIn("<html", report["html"])
 
 

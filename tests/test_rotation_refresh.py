@@ -20,7 +20,7 @@ from data_ingestion import (
     fetch_market_data,
 )
 from decision_intelligence import freshness_layers
-from rotation_catalog import ROTATION_COMPANY_TICKERS
+from rotation_catalog import ROTATION_COMPANY_TICKERS, provider_symbol
 
 
 NY_TZ = ZoneInfo("America/New_York")
@@ -169,16 +169,18 @@ class RotationCacheUnfreezeTests(unittest.TestCase):
         }
 
         requested_tickers: list[str] = []
+        dead_instruments = {provider_symbol(ticker) for ticker in dead_10}
 
         def fake_download(chunk, **kwargs):
             requested_tickers.extend(chunk)
-            ok_prices = {t: 125.0 for t in chunk if t not in dead_10}
+            ok_prices = {t: 125.0 for t in chunk if t not in dead_instruments}
             return _ohlc_frame(ok_prices, end_date="2026-03-17") if ok_prices else None
 
         data, saved = self._run_fetch(now=now, rotation_cache=rotation_cache, yf_download_side_effect=fake_download)
 
         # Debe consultar los ~289 activos además de los 10 sin precio, no congelarse en los 10.
-        self.assertTrue(set(live_rest).issubset(set(requested_tickers)))
+        self.assertTrue({provider_symbol(ticker) for ticker in live_rest}.issubset(requested_tickers))
+        self.assertNotIn("JNPR", requested_tickers)
         self.assertEqual(data["RotationCompanies"][live_rest[0]]["price"], 125.0)
         self.assertEqual(len(saved), 1)
         self.assertEqual(saved[0]["captured_at"], now.isoformat(timespec="seconds"))
@@ -271,6 +273,58 @@ class RotationCacheUnfreezeTests(unittest.TestCase):
         self.assertEqual(data_t2["Freshness"]["companies"]["fresh"], 1)
         self.assertEqual(data_t2["Freshness"]["companies"]["stale"], 1)
         self.assertEqual(data_t2["Freshness"]["companies"]["missing"], 1)
+
+    def test_partial_refresh_across_listing_change_excludes_old_price_and_orphans(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        import data_ingestion as ingestion
+
+        catalog = {"Telefónica": "TEF", "Canon": "CAJ", "Apple": "AAPL"}
+        old = _et(2026, 3, 13, 15, 0)
+        now = _et(2026, 3, 17, 11, 0)
+        prices = {
+            "TEF": {"price": 4.0, "instrument": "TEF"},  # Antigua cotización en USD.
+            "CAJ": {"price": 3900.0, "instrument": "7751.T"},
+            "AAPL": {"price": 200.0},
+            "HAFG": {"price": 88.0},
+        }
+        old_stamp = old.isoformat(timespec="seconds")
+        raw_cache = {
+            "schema_version": CACHE_SCHEMA_VERSION,
+            "captured_at": old_stamp,
+            "RotationCompanies": prices,
+            "RotationCompanies_CapturedAt": dict.fromkeys(prices, old_stamp),
+            "RotationCompanies_AsOf": dict.fromkeys(prices, "2026-03-13"),
+            "PriceSparklines": {ticker: [{"value": 12}] for ticker in prices},
+        }
+
+        def download(chunk, **kwargs):
+            self.assertCountEqual(chunk, ["AAPL", "7751.T", "TEF.MC"])
+            return _ohlc_frame({"AAPL": 215.0})
+
+        with tempfile.TemporaryDirectory() as temp_dir, patch(
+            "data_ingestion.ROTATION_COMPANY_TICKERS", catalog
+        ):
+            cache_path = Path(temp_dir) / "rotation.json"
+            cache_path.write_text(json.dumps(raw_cache), encoding="utf-8")
+            cached = ingestion._load_tier_cache(cache_path, now=now)
+            self.assertEqual(set(cached["RotationCompanies"]), {"AAPL", "CAJ"})
+            self.assertEqual(set(cached["PriceSparklines"]), {"AAPL", "CAJ"})
+            result, saved = self._run_fetch(
+                now=now, rotation_cache=cached, catalog=catalog, yf_download_side_effect=download
+            )
+            self.assertIsNone(result["RotationCompanies"]["TEF"]["price"])
+            self.assertEqual(result["RotationCompanies"]["TEF"]["currency"], "EUR")
+            self.assertEqual(result["RotationCompanies"]["CAJ"]["price"], 3900.0)
+            self.assertEqual(result["RotationCompanies_CapturedAt"]["CAJ"], old_stamp)
+            self.assertEqual(result["DataQuality"]["RotationCompanies.CAJ"]["status"], "STALE")
+            self.assertEqual(saved[0]["failed_tickers"]["CAJ"]["count"], 1)
+            self.assertEqual(saved[0]["failed_tickers"]["TEF"]["count"], 1)
+            self.assertNotIn("HAFG", result["RotationCompanies"])
+            freshness = result["Freshness"]["companies"]
+            self.assertEqual((freshness["fresh"], freshness["stale"], freshness["missing"]), (1, 1, 1))
 
     def test_three_symbol_failures_enter_24h_cooldown_and_recover_after_wait(self):
         self.assertEqual(ROTATION_FAILURE_THRESHOLD, 3)

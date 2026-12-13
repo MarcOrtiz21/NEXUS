@@ -6,7 +6,8 @@ import sys
 
 from history_view import format_history_report, summarize_history
 from paper_trading import format_paper_report, summarize_paper_trading
-from signal_track_record import evaluate_track_record, format_track_record_report
+from config import TRACK_RECORD_SESSIONS
+from signal_track_record import evaluate_session_track_record, format_track_record_report
 
 
 def main() -> None:
@@ -14,7 +15,7 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=20, help="Número de snapshots a consultar")
     parser.add_argument("--paper", action="store_true", help="Mostrar reporte de paper trading")
     parser.add_argument("--track-record", action="store_true", help="Evaluar acierto histórico vs SPY")
-    parser.add_argument("--forward-days", type=int, default=5, help="Horizonte forward para track record")
+    parser.add_argument("--forward-sessions", "--forward-days", type=int, default=TRACK_RECORD_SESSIONS[0], choices=TRACK_RECORD_SESSIONS, help="Horizonte en sesiones de SPY")
     parser.add_argument("--json", action="store_true", help="Salida JSON resumida")
     args = parser.parse_args()
 
@@ -32,9 +33,9 @@ def main() -> None:
     if args.track_record:
         if args.json:
             import json
-            print(json.dumps(evaluate_track_record(forward_days=args.forward_days, limit=args.limit), ensure_ascii=False, indent=2))
+            print(json.dumps(evaluate_session_track_record(forward_sessions=args.forward_sessions, include_samples=True, wait_if_missing=True), ensure_ascii=False, indent=2))
         else:
-            print(format_track_record_report(forward_days=args.forward_days, limit=args.limit))
+            print(format_track_record_report(forward_sessions=args.forward_sessions))
         return
 
     if args.json:

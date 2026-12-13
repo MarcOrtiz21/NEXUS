@@ -1599,7 +1599,7 @@ class NexusDesktopApp(ctk.CTk):
             self.kv_row(trades_p, stamp, f"{action}  {detail}")
 
     def _view_track(self, s: Dict[str, Any]) -> None:
-        payload = track_record_chart_payload(forward_days=5, limit=100, chart_limit=40)
+        payload = track_record_chart_payload(chart_limit=40)
         self._track_chart_payload = payload
 
         summary = self.make_card(self.content, fill="x", pady=3)
@@ -1615,7 +1615,9 @@ class NexusDesktopApp(ctk.CTk):
             right = ctk.CTkFrame(cols, fg_color="transparent")
             right.grid(row=0, column=1, sticky="nsew")
             self.kv_row(left, "Muestras", str(payload.get("sample_size")))
-            self.kv_row(left, "Forward", f"{payload.get('forward_days')} días")
+            self.kv_row(left, "Horizonte", f"{payload.get('forward_sessions')} sesiones")
+            self.kv_row(left, "No solapadas", str(payload.get("independent_sample_size", 0)))
+            self.kv_row(left, "Pendientes", str(payload.get("pending_count", 0)))
             self.kv_row(left, "Macro buys", str(payload.get("macro_buy_count")))
             hit_m = payload.get("macro_buy_hit_rate_pct")
             self.kv_row(left, "Acierto macro", f"{hit_m:.0f}%" if hit_m is not None else "—", GOOD)
@@ -1687,7 +1689,7 @@ class NexusDesktopApp(ctk.CTk):
         canvas.create_text(
             right_x0,
             pad,
-            text=f"SPY forward {payload.get('forward_days', 5)}d  (últimas {len(samples)})",
+            text=f"SPY a {payload.get('forward_sessions', 5)} sesiones  (últimas {len(samples)})",
             anchor="nw",
             fill=ACCENT,
         )

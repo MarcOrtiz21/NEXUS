@@ -35,6 +35,31 @@ enum NativeSnapshotContractChecks {
         try expect(snapshot.gold?.demand?.official?.reserves?.first?.tonnes == 12.5, "gold.demand.official.reserves")
         try expect(snapshot.news?.items?.count == 2 && snapshot.forex?.headlines?.count == 2, "news.items / forex.headlines")
 
+        try expect(snapshot.paper?.tradeCount == 1 && snapshot.paper?.valuationCount == 3, "operaciones distintas de valoraciones")
+        try expect(snapshot.paper?.legacyCount == 1 && snapshot.paper?.valuations?.first?.kind == "legacy", "valoraciones heredadas")
+        try expect(snapshot.paper?.trades?.first?.allocation?["SPY"] == 51.5, "objetivo ejecutado fraccionario")
+        try expect(snapshot.paper?.riskSummary?.positionWeights?["SPY"] == 51.1, "peso valorado, no participaciones")
+        try expect(snapshot.paper?.riskSummary?.maxDrawdownPct == -0.98, "caída sobre valoraciones")
+
+        let track = snapshot.trackRecord
+        try expect(track?.method == "spy_session_closes" && track?.windowDays == 180, "informe por cierres")
+        try expect(track?.forwardSessions == 5 && track?.sampleSize == 2, "horizonte principal por sesiones")
+        try expect(track?.independentSampleSize == 2 && track?.pendingCount == 1, "no solapadas y pendientes")
+        try expect(track?.forwardHorizons?["20"]?.sampleSize == 1, "ventana a veinte sesiones")
+        try expect(track?.forwardHorizons?["20"]?.pendingReasons?["not_mature"] == 2, "vencimientos a veinte sesiones")
+        try expect(snapshot.intelligence?.trackThesis?.forwardSessions == 5, "tesis por sesiones")
+        let trackJSON = try object(root["track_record"])
+        try expect(trackJSON["samples"] == nil && trackJSON["pending_samples"] == nil, "sin detalle en /api/native")
+
+        let company = snapshot.rotation?.themes?.first?.companies?.first
+        try expect(company?.id == "TEST" && company?.listingLabel == "TEST.MC · Madrid · EUR", "ID estable y cotización local")
+        try expect(snapshot.rotation?.withdrawnCompanies?["OLD"] != nil, "retirada fuera de cobertura")
+        let chart = try JSONDecoder().decode(ChartSeriesPayload.self, from: Data(
+            #"{"ticker":"TEST","instrument":"TEST.MC","market":"Madrid","currency":"EUR","points":[]}"#.utf8
+        ))
+        try expect(chart.instrument == company?.instrument && chart.market == company?.market && chart.currency == company?.currency,
+                   "Gráficos y Rotación comparten cotización y moneda")
+
         let news = try object(root["news"])
         let titles = snapshot.news?.items?.map(\.title)
         let rows = try array(news["items"])

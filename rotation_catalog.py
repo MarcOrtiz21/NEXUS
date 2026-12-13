@@ -2,8 +2,51 @@
 
 from __future__ import annotations
 
-# Se usan tickers de Yahoo Finance cuando existe una cotización accesible.
-# El nombre mostrado al usuario permanece independiente del ticker.
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class QuoteListing:
+    """Cotización verificada; el identificador público no cambia al mudar de bolsa."""
+    instrument: str
+    market: str
+    currency: str
+    timezone: str
+    display_name: str | None = None
+
+    def metadata(self) -> dict[str, str]:
+        return {"instrument": self.instrument, "market": self.market, "currency": self.currency}
+
+
+# Evidencia y criterio de retirada: docs/ROTATION_LISTINGS.md.
+QUOTE_LISTINGS = {
+    "CAJ": QuoteListing("7751.T", "Tokio", "JPY", "Asia/Tokyo"),
+    "CHL": QuoteListing("0941.HK", "Hong Kong", "HKD", "Asia/Hong_Kong"),
+    "COMM": QuoteListing("VISN", "Nasdaq", "USD", "America/New_York", "Vistance Networks (antes CommScope)"),
+    "ESALY": QuoteListing("4523.T", "Tokio", "JPY", "Asia/Tokyo"),
+    "MMC": QuoteListing("MRSH", "NYSE", "USD", "America/New_York", "Marsh (antes Marsh McLennan)"),
+    "MTRS": QuoteListing("MTRS.ST", "Estocolmo", "SEK", "Europe/Stockholm"),
+    "PCRFY": QuoteListing("6752.T", "Tokio", "JPY", "Asia/Tokyo"),
+    "RLNIY": QuoteListing("RELIANCE.NS", "NSE India", "INR", "Asia/Kolkata"),
+    "TEF": QuoteListing("TEF.MC", "Madrid", "EUR", "Europe/Madrid"),
+    # Alias histórico de Gráficos; la única clave activa de Samsung es 005930.KS.
+    "SSNLF": QuoteListing("005930.KS", "Corea", "KRW", "Asia/Seoul"),
+}
+_BY_INSTRUMENT = {listing.instrument: listing for listing in QUOTE_LISTINGS.values()}
+WITHDRAWN_COMPANIES = {"JNPR": "Juniper Networks, adquirida por HPE"}
+
+
+def quote_listing(ticker: str) -> QuoteListing | None:
+    """Admite tanto un ID estable de NEXUS como la cotización introducida en Gráficos."""
+    return QUOTE_LISTINGS.get(ticker) or _BY_INSTRUMENT.get(ticker)
+
+
+def provider_symbol(ticker: str) -> str:
+    listing = quote_listing(ticker)
+    return listing.instrument if listing else ticker
+
+
+# Las claves de NEXUS siguen estables incluso si cambia el símbolo del proveedor.
 ROTATION_COMPANY_TICKERS = {
     "Apple": "AAPL", "Microsoft": "MSFT", "NVIDIA": "NVDA", "Broadcom": "AVGO",
     "Oracle": "ORCL", "TSMC": "TSM", "ASML": "ASML", "AMD": "AMD", "Intel": "INTC",
@@ -40,7 +83,7 @@ ROTATION_COMPANY_TICKERS.update({
     "GlobalFoundries": "GFS", "NXP": "NXPI", "Cadence": "CDNS", "Arm": "ARM",
     "ServiceNow": "NOW", "Workday": "WDAY", "SAP": "SAP", "Palantir": "PLTR",
     "Autodesk": "ADSK", "Shopify": "SHOP", "HubSpot": "HUBS", "Dell": "DELL",
-    "Super Micro": "SMCI", "Arista": "ANET", "Juniper": "JNPR", "Nokia": "NOK",
+    "Super Micro": "SMCI", "Arista": "ANET", "Nokia": "NOK",
     "Corning": "GLW", "Ciena": "CIEN", "Motorola Solutions": "MSI", "CommScope": "COMM",
     "Lumentum": "LITE", "Iron Mountain": "IRM", "SBA Communications": "SBAC",
     "DigitalBridge": "DBRG", "CoreWeave": "CRWV", "Lamar": "LAMR", "Cloudflare": "NET",
@@ -98,7 +141,7 @@ ROTATION_THEME_COMPANIES = {
     "SOXX": ["NVIDIA", "Broadcom", "AMD", "Intel", "Qualcomm", "Micron", "Texas Instruments", "Applied Materials", "Lam Research", "KLA", "ASML", "Marvell", "Analog Devices", "GlobalFoundries", "NXP"],
     "IGV": ["Microsoft", "Salesforce", "Adobe", "Intuit", "Synopsys", "Oracle", "ServiceNow", "Workday", "SAP", "Palantir", "Crowdstrike", "Palo Alto", "Autodesk", "Shopify", "HubSpot"],
     "AIQ": ["NVIDIA", "Microsoft", "Meta", "Amazon", "Alphabet", "Broadcom", "AMD", "Oracle", "Palantir", "Salesforce", "ServiceNow", "Arista", "Vertiv", "Super Micro", "Dell"],
-    "FIVG": ["Apple", "Cisco", "Qualcomm", "Broadcom", "Ericsson", "Arista", "Marvell", "Juniper", "Nokia", "Corning", "Ciena", "Motorola Solutions", "CommScope", "Lumentum", "Dell"],
+    "FIVG": ["Apple", "Cisco", "Qualcomm", "Broadcom", "Ericsson", "Arista", "Marvell", "Nokia", "Corning", "Ciena", "Motorola Solutions", "CommScope", "Lumentum", "Dell"],
     "SRVR": ["Equinix", "Digital Realty", "American Tower", "Crown Castle", "Iron Mountain", "SBA Communications", "DigitalBridge", "CoreWeave", "Lamar", "Amazon", "Microsoft", "Alphabet", "Oracle", "Vertiv", "Cisco"],
     "GRID": ["Eaton", "ABB", "Schneider", "Quanta Services", "Hubbell", "GE Vernova", "Siemens", "Emerson", "Rockwell", "Fluor", "Jacobs", "PPL", "Dominion", "AES", "Duke Energy"],
     "VRT": ["Vertiv", "Modine", "Carrier", "Trane", "Eaton", "Johnson Controls", "Schneider", "Daikin", "Lennox", "Honeywell", "nVent", "SPX Technologies", "AAON", "Munters", "Emerson"],

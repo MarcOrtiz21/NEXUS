@@ -61,7 +61,7 @@ from market_calendar import (
     parse_utc_timestamp,
     to_utc,
 )
-from rotation_catalog import ROTATION_COMPANY_TICKERS
+from rotation_catalog import QUOTE_LISTINGS, ROTATION_COMPANY_TICKERS, provider_symbol, quote_listing
 
 logging.basicConfig(
     level=logging.INFO,
@@ -542,6 +542,54 @@ def _evaluate_market_cache_state(
     }
 
 
+def _current_rotation_cache(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Filtra al leer, incluso en la caché general y en los minigráficos.
+
+    Una cotización previa al cambio de mercado no se puede presentar en la
+    moneda nueva. Las cachés antiguas siguen sirviendo para los demás valores.
+    """
+    if not any(key in payload for key in ("RotationCompanies", "PriceSparklines", "failed_tickers")):
+        return payload
+    active = set(ROTATION_COMPANY_TICKERS.values())
+    companies = payload.get("RotationCompanies")
+    companies = companies if isinstance(companies, dict) else {}
+    instruments = payload.get("_rotation_instruments")
+    instruments = instruments if isinstance(instruments, dict) else {}
+    current = {
+        ticker for ticker in active
+        if ticker not in QUOTE_LISTINGS
+        or (isinstance(companies.get(ticker, {}), dict)
+            and (companies.get(ticker, {}).get("instrument") or instruments.get(ticker)) == provider_symbol(ticker))
+    }
+    clean = dict(payload)
+    for key in ("RotationCompanies", "RotationCompanies_AsOf", "RotationCompanies_CapturedAt", "failed_tickers", "_rotation_instruments"):
+        if isinstance(payload.get(key), dict):
+            clean[key] = {ticker: entry for ticker, entry in payload[key].items() if ticker in current}
+    if isinstance(payload.get("DataQuality"), dict):
+        clean["DataQuality"] = {
+            key: value for key, value in payload["DataQuality"].items()
+            if not key.startswith("RotationCompanies.") or key.split(".", 1)[1] in current
+        }
+    if isinstance(payload.get("PriceSparklines"), dict):
+        other = _sparkline_universe()
+        allowed = current | other | {_sparkline_alias(ticker) for ticker in other}
+        clean["PriceSparklines"] = {
+            ticker: points for ticker, points in payload["PriceSparklines"].items() if ticker in allowed
+        }
+    return clean
+
+
+def _tag_rotation_listings(data: Dict[str, Any]) -> None:
+    """Etiqueta también al servir desde caché; nunca convierte importes entre monedas."""
+    for ticker, metrics in (data.get("RotationCompanies") or {}).items():
+        listing = quote_listing(ticker)
+        if listing and isinstance(metrics, dict):
+            metrics.update(listing.metadata())
+            quality = _quality_record(data, f"RotationCompanies.{ticker}")
+            if quality.get("source") == f"yfinance:{ticker}":
+                quality["source"] = f"yfinance:{listing.instrument}"
+
+
 def _load_market_cache() -> Dict[str, Any] | None:
     if not MARKET_CACHE_FILE.exists():
         return None
@@ -549,7 +597,7 @@ def _load_market_cache() -> Dict[str, Any] | None:
         age = datetime.now(timezone.utc).timestamp() - MARKET_CACHE_FILE.stat().st_mtime
         payload = json.loads(MARKET_CACHE_FILE.read_text(encoding="utf-8"))
         payload["_cache_age_seconds"] = _payload_age_seconds(payload, age)
-        return payload
+        return _current_rotation_cache(payload)
     except Exception as e:
         logging.warning(f"No se pudo leer cache de mercado: {e}")
         return None
@@ -601,6 +649,7 @@ def _apply_cache_fallback(data: Dict[str, Any], cache: Dict[str, Any] | None) ->
     if not cache:
         return data
 
+    cache = _current_rotation_cache(cache)
     cache_age = cache.get("_cache_age_seconds")
     stale = cache_age is None or cache_age > MARKET_CACHE_MAX_AGE_SECONDS
     _apply_cached_forward_pe(data, cache, stale=stale)
@@ -651,7 +700,7 @@ def _load_tier_cache(path, *, now: datetime | None = None) -> Dict[str, Any] | N
         age = max(0.0, ref.timestamp() - path.stat().st_mtime)
         payload = json.loads(path.read_text(encoding="utf-8"))
         payload["_cache_age_seconds"] = _payload_age_seconds(payload, age, now=ref)
-        return payload
+        return _current_rotation_cache(payload)
     except Exception as exc:
         logging.warning(f"No se pudo leer cache {path.name}: {exc}")
         return None
@@ -667,6 +716,11 @@ def _save_tier_cache(
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         clean = {k: v for k, v in payload.items() if not k.startswith("_")}
+        # La caché rápida puede contener velas sin el bloque RotationCompanies.
+        if "PriceSparklines" in clean or "RotationCompanies" in clean:
+            clean["_rotation_instruments"] = {
+                ticker: provider_symbol(ticker) for ticker in set(ROTATION_COMPANY_TICKERS.values()) & QUOTE_LISTINGS.keys()
+            }
         clean["schema_version"] = CACHE_SCHEMA_VERSION
         clean["captured_at"] = captured_at or payload.get("captured_at") or _now_utc_iso()
         if source or payload.get("source"):
@@ -688,6 +742,7 @@ def _cache_is_fresh(cache: Dict[str, Any] | None, ttl_seconds: int) -> bool:
 def _apply_tier_cache(data: Dict[str, Any], cache: Dict[str, Any] | None, keys: tuple[str, ...], stale: bool) -> None:
     if not cache:
         return
+    cache = _current_rotation_cache(cache)
     if "PE_Forward" in keys:
         _apply_cached_forward_pe(data, cache, stale=stale)
     for key in keys:
@@ -796,8 +851,8 @@ def _rotation_cache_present(cache: Dict[str, Any] | None) -> bool:
     """Una caché parcial aún sirve para pintar lo disponible mientras se repara."""
     if not _cache_schema_ok(cache):
         return False
-    companies = (cache or {}).get("RotationCompanies", {})
-    return any(metrics.get("price") is not None for metrics in companies.values())
+    companies = _current_rotation_cache(cache or {}).get("RotationCompanies", {})
+    return any(isinstance(metrics, dict) and metrics.get("price") is not None for metrics in companies.values())
 
 
 def _slow_cache_complete(cache: Dict[str, Any] | None) -> bool:
@@ -1215,7 +1270,13 @@ def _yf_download_batches(
         return None
 
     def fetch(chunk: list[str]):
-        return _yf_download(chunk, period=period, timeout=timeout)
+        # A partir de aquí, incluida la atribución de fallos por lote, se trabaja
+        # con ID estables. Solo el adaptador de Yahoo usa el símbolo cotizado.
+        ids = {provider_symbol(ticker): ticker for ticker in chunk}
+        frame = _yf_download(list(ids), period=period, timeout=timeout)
+        if isinstance(frame, pd.DataFrame):
+            return frame.rename(columns=ids)
+        return frame
 
     with ThreadPoolExecutor(max_workers=min(max_workers, len(chunks))) as executor:
         candidates = list(executor.map(fetch, chunks))
@@ -3166,6 +3227,7 @@ def fetch_market_data(
             _mark_quality(data, "China_M2_YoY_Pct", "FRED:MYAGM2CNM189N", "MISSING", "FRED_API_KEY no configurada")
 
     data = _apply_cache_fallback(data, cache)
+    _tag_rotation_listings(data)
     for key in [
         "VIX", "US10Y", "US2Y", "Yield_Curve_Spread", "Correlation_Proxy",
         "PE_Trailing", "PE_Forward", "PE_Forward_Percentile",

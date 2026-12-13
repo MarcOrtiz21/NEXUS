@@ -58,7 +58,7 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Verificado en 4A.** Al caducar `rotation_companies.json` (o si la cobertura fresca de elegibles baja del 90 % o es manual), bloque `1b` descarga todos los símbolos activos no enfriados en lugar de quedarse en los faltantes. Se guardan `RotationCompanies_CapturedAt`, `RotationCompanies_AsOf` y `failed_tickers` por símbolo: en un refresco parcial cada símbolo que falla conserva su último precio y su `captured_at`/`as_of` reales (`STALE`) sin rejuvenecer ni al guardar ni al releer. El enfriamiento de 24 h tras 3 fallos seguidos solo se aplica a fallos atribuibles al símbolo dentro de lotes con respuesta válida; una caída del proveedor o de un lote completo no penaliza símbolos. `Freshness.companies`, `/api/native` (`Models.swift`, fixture) y la app distinguen actualizadas (`fresh`), con último precio (`stale`) y sin datos (`missing`) sin ocultar fallos del total. Verificado en `tests/test_rotation_refresh.py`, `NativeSnapshotContractChecks.swift` y `PresentationChecks.swift`.
 
-### [ ] 2. Diez tickers que nunca responden y tres huérfanos en caché · `MEDIDO`
+### [x] 2. Diez tickers que nunca responden y tres huérfanos en caché · `MEDIDO`
 
 **Qué pasa.** Sin precio en todas las pasadas: `CAJ`, `CHL`, `COMM`, `ESALY`, `JNPR`, `MMC`, `MTRS`, `PCRFY`, `RLNIY`, `TEF` (Canon, China Mobile, CommScope, Eisai, Juniper, Marsh McLennan, Munters, Panasonic, Reliance, Telefónica). Además la caché guarda 302 claves frente a 299 del catálogo (`HAFG`, `LPL`, `SSNLF` sobran).
 
@@ -69,7 +69,9 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Cobertura 100 % en vivo (o lista explícita de retirados) y test de que una clave huérfana en caché no aparece en `data["RotationCompanies"]`. Depende del punto 1.
 
-### [ ] 3. El historial de aciertos sale vacío aunque hay 277 muestras · `MEDIDO`
+**Verificado en 4B.** [Evidencia de los diez símbolos](docs/ROTATION_LISTINGS.md): nueve cotizaciones con cierres de proveedor y una retirada confirmada (JNPR). Gráficos y Rotación conservan el ID y muestran instrumento, plaza y moneda. Se filtran huérfanos y cotizaciones incompatibles en cachés. Pruebas sintéticas en `tests/test_rotation_listings.py`, contrato Python/Swift y compilación nativa; la integración con la copia de trabajo independiente de 4A sigue pendiente.
+
+### [x] 3. El historial de aciertos sale vacío aunque hay 277 muestras · `MEDIDO`
 
 **Qué pasa.** La app muestra «No hay suficientes snapshots separados». `evaluate_track_record(forward_days=5, limit=80)` (`utils.py` ~L130, `native_api.py` ~L298) mira solo las últimas 80 **filas**, que con decenas de capturas al día cubren muy pocos días. Con todo el historial: 277 evaluaciones, 7 independientes. Además el rendimiento a futuro exige que exista una captura 5-8 días después (`_forward_return`), así que depende de haber tenido la app abierta.
 
@@ -80,6 +82,8 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 4. Unificar las llamadas (`utils.py`, `native_api.py`, `web_dashboard.py` ~L291, `daily_report.py` ~L30) en una sola configuración.
 
 **Hecho cuando.** Test con historial sintético de 60 días y 30 capturas diarias → tamaño de muestra > 0 e independiente ≈ días/5. Test de que una captura sin otra posterior se liquida con la serie de precios. No cambia ninguna señal: solo la medición.
+
+**Verificado en 4D.** Informe de 180 días: última captura operativa por primer cierre NYSE estrictamente posterior, retorno entre ese cierre SPY y el de exactamente 5 o 20 sesiones después. Se distinguen evaluadas, no solapadas y pendientes (sin sustituir cierres ausentes ni usar velas parciales). `/api/native` envía el resumen; `/api/track-record`, el detalle. El score conserva la calibración previa de 80 filas. Comprobado en `tests/test_session_track_record.py`, HTTP ASGI, contrato Python/Swift y build release.
 
 ### [x] 4. Alertas basadas en series que ya no se publican (China M2 es de 2019) · `MEDIDO`
 
@@ -123,13 +127,15 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Regresión.** Pruebas sobre viernes intradía → lunes, fechas futuras e inválidas, calendario fuera de cobertura, cartera y medición de aciertos. La suite Python pasa 351 pruebas.
 
-### [ ] 7. La cartera simulada registra una «operación» por cada captura · `MEDIDO`
+### [x] 7. La cartera simulada registra una «operación» por cada captura · `MEDIDO`
 
 **Qué pasa.** `paper.trade_count = 579`, exactamente las líneas de `decisions.jsonl`. `update_paper_portfolio` (`paper_trading.py` ~L60-110) se llama en cada exportación (`history.py` ~L127) y añade una fila a `paper_trades.jsonl` aunque el reparto no cambie (`action_changed: false`).
 
 **Cómo hacerlo.** Separar valoración de operación: si el reparto normalizado es igual al último (tolerancia 0,5 puntos), actualizar solo el valor de la cartera en `paper_portfolio.json` y no añadir fila. Añadir fila únicamente cuando cambie el reparto. `trade_count` cuenta operaciones reales; añadir `valuation_count` si hace falta.
 
 **Hecho cuando.** Test en `tests/test_paper_trading.py`: tres exportaciones con el mismo reparto → una sola fila; cambio de reparto → segunda fila. El valor de cartera sigue actualizándose.
+
+**Verificado en 4C.** Las capturas operativas se valoran en `paper_valuations.jsonl`; solo se registra el reparto inicial o un cambio de más de 0,5 pp frente al objetivo ejecutado, con precios disponibles. La curva, pesos y caída máxima siguen las valoraciones, incluidas las antiguas como `legacy` sin reescribirlas ni contarlas como operaciones. Pruebas: exportación real con insumos sintéticos en `tests/test_paper_trading.py`, contrato Python/Swift y compilación nativa.
 
 ### [x] 8. Motor ocupado devuelve error 500 · `CÓDIGO`
 

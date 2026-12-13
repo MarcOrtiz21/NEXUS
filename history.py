@@ -130,7 +130,7 @@ def export_decision_snapshot(
     if snapshot["actionable"]:
         try:
             from paper_trading import update_paper_portfolio
-            paper_result = update_paper_portfolio(decision, snapshot["prices"])
+            paper_result = update_paper_portfolio(decision, snapshot["prices"], captured_at=snapshot["captured_at"])
         except Exception as exc:
             logging.exception("No se pudo actualizar paper trading: %s", exc)
 

@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from datetime import datetime
 from unittest.mock import patch
 
 from signal_track_record import (
@@ -63,7 +64,7 @@ class SignalTrackRecordTests(unittest.TestCase):
         self.assertEqual(summary["defensive_count"], 1)
 
     def test_format_report_handles_empty_history(self):
-        with patch("signal_track_record.load_history_jsonl", return_value=[]):
+        with patch("signal_track_record.iter_history_jsonl", return_value=[]):
             report = format_track_record_report()
         self.assertIn("Historial insuficiente", report)
 
@@ -73,8 +74,14 @@ class SignalTrackRecordTests(unittest.TestCase):
             _row("2026-01-06T12:00:00+00:00", "ESPERAR", 105.0),
             _row("2026-01-11T12:00:00+00:00", "ESPERAR", 103.0),
         ]
-        with patch("signal_track_record.load_history_jsonl", return_value=rows):
-            payload = track_record_chart_payload(forward_days=5, limit=10, chart_limit=10)
+        quotes = {"fetched_at": "2026-01-14T13:00:00Z", "points": [
+            {"date": "2026-01-02", "close": 100}, {"date": "2026-01-09", "close": 105},
+            {"date": "2026-01-06", "close": 103}, {"date": "2026-01-13", "close": 104},
+        ]}
+        with patch("signal_track_record.iter_history_jsonl", return_value=rows), \
+                patch("signal_track_record.to_utc", return_value=datetime.fromisoformat(quotes["fetched_at"])), \
+                patch("chart_series.chart_series_service.daily_for_report", return_value=quotes):
+            payload = track_record_chart_payload(chart_limit=10)
 
         self.assertEqual(payload["sample_size"], 2)
         self.assertEqual(len(payload["chart_samples"]), 2)

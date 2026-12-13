@@ -273,6 +273,7 @@ struct TrackThesis: Codable {
     let hitRatePct: Double?
     let avgReturnPct: Double?
     let forwardDays: Int?
+    let forwardSessions: Int?
     let beatsSpy: Bool?
     let buyCount20d: Int?
     let hitRate20dPct: Double?
@@ -285,6 +286,7 @@ struct TrackThesis: Codable {
         case hitRatePct = "hit_rate_pct"
         case avgReturnPct = "avg_return_pct"
         case forwardDays = "forward_days"
+        case forwardSessions = "forward_sessions"
         case beatsSpy = "beats_spy"
         case buyCount20d = "buy_count_20d"
         case hitRate20dPct = "hit_rate_20d_pct"
@@ -600,12 +602,14 @@ struct AttributionTextChange: Codable {
 struct Rotation: Codable {
     let state: String?
     let summary: String?
+    let withdrawnCompanies: [String: String]?
     let leadersAvg1m: Double?
     let receiversAvg1m: Double?
     @LossySnapshotRows var themes: [RotationTheme]?
 
     enum CodingKeys: String, CodingKey {
         case state, summary, themes
+        case withdrawnCompanies = "withdrawn_companies"
         case leadersAvg1m = "leaders_avg_1m"
         case receiversAvg1m = "receivers_avg_1m"
     }
@@ -647,6 +651,12 @@ struct RotationCompany: Codable, Identifiable {
     var id: String { ticker ?? name ?? UUID().uuidString }
     let name: String?
     let ticker: String?
+    let instrument: String?
+    let market: String?
+    let currency: String?
+    var listingLabel: String {
+        [instrument ?? ticker, market, currency].compactMap { $0 }.joined(separator: " · ")
+    }
     let price: Double?
     let momentum1m: Double?
     let momentum3m: Double?
@@ -658,7 +668,7 @@ struct RotationCompany: Codable, Identifiable {
     let action: String?
 
     enum CodingKeys: String, CodingKey {
-        case name, ticker, price, trend
+        case name, ticker, instrument, market, currency, price, trend
         case momentum1m = "momentum_1m"
         case momentum3m = "momentum_3m"
         case relative1mVsSpy = "relative_1m_vs_spy"
@@ -755,6 +765,8 @@ struct ChartSeriesPayload: Decodable {
     let benchmarkAsOf: String?
     let benchmarkStatus: String?
     let instrument: String?
+    let market: String?
+    let currency: String?
     let source: String?
     let status: String?
     let revision: String?
@@ -770,7 +782,7 @@ struct ChartSeriesPayload: Decodable {
         case asOf = "as_of"
         case benchmarkAsOf = "benchmark_as_of"
         case benchmarkStatus = "benchmark_status"
-        case instrument
+        case instrument, market, currency
         case marketState = "market_state"
         case dataStatus = "data_status"
     }
@@ -2095,6 +2107,9 @@ struct PaperBlock: Codable {
     let benchmarkReturnPct: Double?
     let alphaVsSpyPct: Double?
     let tradeCount: Int?
+    let valuationCount: Int?
+    let legacyCount: Int?
+    let valuations: [PaperTrade]?
     let benchmarkValid: Bool?
     let dataWarnings: [String]?
     let portfolio: PaperPortfolio?
@@ -2106,6 +2121,9 @@ struct PaperBlock: Codable {
         case benchmarkReturnPct = "benchmark_return_pct"
         case alphaVsSpyPct = "alpha_vs_spy_pct"
         case tradeCount = "trade_count"
+        case valuationCount = "valuation_count"
+        case legacyCount = "legacy_count"
+        case valuations
         case benchmarkValid = "benchmark_valid"
         case dataWarnings = "data_warnings"
         case portfolio, trades
@@ -2118,6 +2136,9 @@ struct PaperBlock: Codable {
         benchmarkReturnPct = Self.flexDouble(c, .benchmarkReturnPct)
         alphaVsSpyPct = Self.flexDouble(c, .alphaVsSpyPct)
         tradeCount = try c.decodeIfPresent(Int.self, forKey: .tradeCount)
+        valuationCount = try c.decodeIfPresent(Int.self, forKey: .valuationCount)
+        legacyCount = try c.decodeIfPresent(Int.self, forKey: .legacyCount)
+        valuations = try c.decodeIfPresent([PaperTrade].self, forKey: .valuations)
         benchmarkValid = try c.decodeIfPresent(Bool.self, forKey: .benchmarkValid)
         dataWarnings = try c.decodeIfPresent([String].self, forKey: .dataWarnings)
         portfolio = try c.decodeIfPresent(PaperPortfolio.self, forKey: .portfolio)
@@ -2136,11 +2157,13 @@ struct PaperBlock: Codable {
 struct PaperRiskSummary: Codable {
     let maxDrawdownPct: Double?
     let largestExposure: PaperExposure?
+    let positionWeights: [String: Double]?
     let concentrationHhi: Double?
     let scenarios: [PaperScenario]?
     enum CodingKeys: String, CodingKey {
         case maxDrawdownPct = "max_drawdown_pct"
         case largestExposure = "largest_exposure"
+        case positionWeights = "position_weights"
         case concentrationHhi = "concentration_hhi"
         case scenarios
     }
@@ -2180,14 +2203,15 @@ struct PaperTrade: Codable, Identifiable {
     let capturedAt: String?
     let action: String?
     let score: Int?
-    let allocation: [String: Int]?
+    let kind: String?
+    let allocation: [String: Double]?
     let portfolioValue: Double?
     let benchmarkValue: Double?
     let pnlSinceLastPct: Double?
     let actionChanged: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case action, score, allocation
+        case action, score, allocation, kind
         case capturedAt = "captured_at"
         case portfolioValue = "portfolio_value"
         case benchmarkValue = "benchmark_value"
@@ -2197,6 +2221,13 @@ struct PaperTrade: Codable, Identifiable {
 }
 
 struct TrackRecordBlock: Codable {
+    let method: String?
+    let windowDays: Int?
+    let forwardSessions: Int?
+    let forwardHorizons: [String: TrackRecordBlock]?
+    let independentSampleSize: Int?
+    let pendingCount: Int?
+    let pendingReasons: [String: Int]?
     let sampleSize: Int?
     let forwardDays: Int?
     let macroBuyHitRatePct: Double?
@@ -2208,7 +2239,13 @@ struct TrackRecordBlock: Codable {
     let message: String?
 
     enum CodingKeys: String, CodingKey {
-        case message
+        case message, method
+        case windowDays = "window_days"
+        case forwardSessions = "forward_sessions"
+        case forwardHorizons = "forward_horizons"
+        case independentSampleSize = "independent_sample_size"
+        case pendingCount = "pending_count"
+        case pendingReasons = "pending_reasons"
         case sampleSize = "sample_size"
         case forwardDays = "forward_days"
         case macroBuyHitRatePct = "macro_buy_hit_rate_pct"

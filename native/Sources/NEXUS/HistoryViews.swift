@@ -209,25 +209,7 @@ struct HistoryView: View {
     }
 
     private var trackRecordCard: some View {
-        let track = store.snapshot?.trackRecord
-        return VStack(alignment: .leading, spacing: 8) {
-            NexusSectionHeader(title: "Track record", help: "Acierto retrospectivo vs SPY a horizonte corto. No es una garantía futura.")
-            if let track {
-                NexusResponsiveGrid(wideColumns: 3, mediumColumns: 1) {
-                    NexusSummaryMetricCard(title: "Muestras", value: "\(track.sampleSize ?? 0)", hint: "forward \(track.forwardDays ?? 0)d")
-                    NexusSummaryMetricCard(title: "Macro comprar", value: formatPct(track.macroBuyHitRatePct), hint: "n=\(track.macroBuyCount ?? 0)", tone: NexusTheme.good)
-                    NexusSummaryMetricCard(title: "Defensivo", value: formatPct(track.defensiveHitRatePct), hint: "n=\(track.defensiveCount ?? 0)", tone: NexusTheme.warn)
-                }
-                if let message = track.message {
-                    Text(message).font(.caption).foregroundStyle(NexusTheme.muted)
-                }
-            } else {
-                Text("Aún no hay suficiente historial para un track record.")
-                    .font(.caption)
-                    .foregroundStyle(NexusTheme.muted)
-            }
-        }
-        .nexusCard()
+        TrackRecordCard(track: store.snapshot?.trackRecord)
     }
 
     private var history: HistoryBlock? {
@@ -2355,7 +2337,7 @@ struct PaperView: View {
                     Text("Sirve para comprobar si las señales habrían protegido o hecho crecer la cartera.")
                         .font(.caption)
                         .foregroundStyle(NexusTheme.muted)
-                    Text("Se actualiza al reevaluar con persistencia y rebalancea a la asignación operativa, sin comisiones ni ejecución real.")
+                    Text("Cada captura operativa actualiza el valor. Solo se rebalancea si un peso objetivo cambia más de 0,5 puntos respecto al último reparto ejecutado.")
                         .font(.caption)
                         .foregroundStyle(NexusTheme.muted)
                 }
@@ -2412,7 +2394,7 @@ struct PaperView: View {
 
                 NexusAdaptiveGrid(minimumWidth: 340) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("DECISIÓN APLICADA")
+                        Text("ÚLTIMA SEÑAL OPERATIVA")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(NexusTheme.accent)
                         Text(paper?.portfolio?.lastAction ?? "—")
@@ -2430,13 +2412,13 @@ struct PaperView: View {
                         Text("ASIGNACIÓN ACTUAL")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(NexusTheme.accent)
-                        let allocation = paper?.trades?.last?.allocation ?? store.snapshot?.decision?.allocation ?? [:]
+                        let allocation = paper?.riskSummary?.positionWeights ?? [:]
                         ForEach(allocation.sorted(by: { $0.value > $1.value }), id: \.key) { key, value in
                             HStack {
                                 Text(key).frame(width: 48, alignment: .leading)
                                 ProgressView(value: Double(value), total: 100)
                                     .tint(key == "CASH" ? NexusTheme.good : NexusTheme.accent)
-                                Text("\(value)%").frame(width: 38, alignment: .trailing)
+                                Text(String(format: "%.1f%%", value)).frame(width: 54, alignment: .trailing)
                             }
                             .font(.caption)
                         }
@@ -2446,10 +2428,15 @@ struct PaperView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("ÚLTIMOS CAMBIOS SIMULADOS")
+                    Text("ÚLTIMOS REBALANCEOS SIMULADOS")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(NexusTheme.accent)
-                    let changed = (paper?.trades ?? []).filter { $0.actionChanged == true }.suffix(8).reversed()
+                    if let count = paper?.valuationCount {
+                        Text("\(count) valoraciones · \(paper?.tradeCount ?? 0) rebalanceos · \(paper?.legacyCount ?? 0) registros heredados")
+                            .font(.caption)
+                            .foregroundStyle(NexusTheme.muted)
+                    }
+                    let changed = (paper?.trades ?? []).filter { $0.kind == "rebalance" }.suffix(8).reversed()
                     if changed.isEmpty {
                         Text("No hay cambios de asignación recientes.")
                             .foregroundStyle(NexusTheme.muted)
@@ -2470,30 +2457,7 @@ struct PaperView: View {
                 }
                 .nexusCard()
 
-                if let track = store.snapshot?.trackRecord {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("VALIDACIÓN HISTÓRICA")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(NexusTheme.accent)
-                        if let message = track.message {
-                            Text(message)
-                                .font(.subheadline)
-                                .foregroundStyle(NexusTheme.muted)
-                        } else {
-                            HStack(spacing: 24) {
-                                trackMetric("Señales de compra", track.macroBuyHitRatePct, track.macroBuyCount)
-                                trackMetric("Señales defensivas", track.defensiveHitRatePct, track.defensiveCount)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("Horizonte").font(.caption).foregroundStyle(NexusTheme.muted)
-                                    Text("\(track.forwardDays ?? 5) días").font(.headline)
-                                    Text("\(track.sampleSize ?? 0) muestras").font(.caption2).foregroundStyle(NexusTheme.muted)
-                                }
-                            }
-                        }
-                    }
-                    .nexusCard()
-                    .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
-                }
+                TrackRecordCard(track: store.snapshot?.trackRecord)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
@@ -2572,7 +2536,7 @@ struct PaperView: View {
     }
 
     private func equityPoints(_ paper: PaperBlock?) -> [PaperEquityPoint] {
-        let trades = paper?.trades ?? []
+        let trades = paper?.valuations ?? paper?.trades ?? []
         let dated = trades.compactMap { trade -> (Date, PaperTrade)? in
             guard let raw = trade.capturedAt,
                   let date = ISO8601DateFormatter.nexus.date(from: raw)
@@ -2603,12 +2567,12 @@ struct PaperView: View {
     }
 
     private func largestHoldingLabel(_ paper: PaperBlock?) -> String {
-        guard let largest = paper?.portfolio?.holdings?.max(by: { $0.value < $1.value }) else { return "—" }
+        guard let largest = paper?.riskSummary?.positionWeights?.max(by: { $0.value < $1.value }) else { return "—" }
         return "\(largest.key) \(String(format: "%.0f%%", largest.value))"
     }
 
     private func portfolioRisk(_ paper: PaperBlock?) -> String {
-        guard let holdings = paper?.portfolio?.holdings, !holdings.isEmpty else { return "—" }
+        guard let holdings = paper?.riskSummary?.positionWeights, !holdings.isEmpty else { return "—" }
         let risk = holdings.reduce(0.0) { total, item in
             total + item.value / 100 * (store.snapshot?.assets?[item.key]?.volatility20d ?? 0)
         }
@@ -2644,14 +2608,48 @@ struct PaperView: View {
         return "La simulación mantiene la cartera sin cambios relevantes."
     }
 
-    private func trackMetric(_ title: String, _ rate: Double?, _ count: Int?) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(LocalizedStringKey(title)).font(.caption).foregroundStyle(NexusTheme.muted)
-            Text(rate.map { String(format: "%.1f%%", $0) } ?? "—")
-                .font(.headline.monospacedDigit())
-            Text("\(count ?? 0) observaciones").font(.caption2).foregroundStyle(NexusTheme.muted)
+}
+
+private struct TrackRecordCard: View {
+    let track: TrackRecordBlock?
+
+    private var horizons: [TrackRecordBlock] {
+        guard let track else { return [] }
+        return track.forwardHorizons?.values.sorted { ($0.forwardSessions ?? 0) < ($1.forwardSessions ?? 0) } ?? [track]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            NexusSectionHeader(
+                title: "Validación histórica vs SPY",
+                detail: track?.windowDays.map { "\($0) días" },
+                help: "Se toma la última captura operativa antes de cada cierre. Las ventanas no solapadas son un subconjunto de las evaluadas. Las pendientes aún no han vencido o les falta un cierre exacto. No modifica las señales."
+            )
+            if horizons.isEmpty {
+                Text("Aún no hay suficiente historial.").font(.caption).foregroundStyle(NexusTheme.muted)
+            }
+            ForEach(horizons, id: \.forwardSessions) { item in
+                let horizon = item.forwardSessions.map { "\($0) sesiones" } ?? "\(item.forwardDays ?? 5) días"
+                Text(horizon).font(.subheadline.weight(.semibold))
+                Text("\(item.sampleSize ?? 0) evaluadas · \(item.independentSampleSize ?? 0) no solapadas · \(item.pendingCount ?? 0) pendientes")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(NexusTheme.muted)
+                if (item.sampleSize ?? 0) > 0 {
+                    NexusResponsiveGrid(wideColumns: 2, mediumColumns: 1) {
+                        NexusSummaryMetricCard(title: "Acierto macro · comprar", value: rate(item.macroBuyHitRatePct), hint: "n=\(item.macroBuyCount ?? 0)")
+                        NexusSummaryMetricCard(title: "Acierto defensivo", value: rate(item.defensiveHitRatePct), hint: "n=\(item.defensiveCount ?? 0)")
+                    }
+                } else if let message = item.message {
+                    Text(message).font(.caption).foregroundStyle(NexusTheme.muted)
+                }
+            }
         }
+        .nexusCard()
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func rate(_ value: Double?) -> String {
+        value.map { String(format: "%.1f%%", $0) } ?? "—"
     }
 }
 

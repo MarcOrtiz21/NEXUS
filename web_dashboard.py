@@ -19,7 +19,7 @@ from chart_series import ChartSeriesUnavailable, chart_series_service
 from config import WEB_DASHBOARD_HOST, WEB_DASHBOARD_PORT
 from history_view import summarize_history
 from paper_trading import summarize_paper_trading
-from signal_track_record import evaluate_track_record
+from signal_track_record import evaluate_session_track_record
 from snapshot_service import SnapshotBusyError, snapshot_service
 from user_settings import (
     NATIVE_SETTINGS_KEYS,
@@ -242,7 +242,10 @@ def home() -> str:
         signalChart.update();
       }
 
-      const tr = track.sample_size ? `${track.macro_buy_hit_rate_pct ?? '—'}% acierto macro (${track.sample_size} muestras)` : track.message;
+      const tr = Object.values(track.forward_horizons ?? {}).map(h =>
+        `${h.forward_sessions} sesiones: ${h.macro_buy_hit_rate_pct == null ? '—' : h.macro_buy_hit_rate_pct + '%'} · `
+        + `${h.sample_size} evaluadas, ${h.independent_sample_size} no solapadas, ${h.pending_count} pendientes`
+      ).join(' | ') || track.message;
       document.getElementById('trackRecord').textContent = tr;
     }
     refresh();
@@ -364,7 +367,7 @@ def api_paper() -> JSONResponse:
 
 @app.get("/api/track-record")
 def api_track_record() -> JSONResponse:
-    return JSONResponse(evaluate_track_record(forward_days=5, limit=100))
+    return JSONResponse(evaluate_session_track_record(include_samples=True))
 
 
 @app.get("/api/health")

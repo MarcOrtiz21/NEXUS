@@ -62,6 +62,13 @@ struct RotationView: View {
                 contextChip(stanceChipLabel, stanceColor)
                 Spacer(minLength: 0)
             }
+            if let withdrawn = rotation?.withdrawnCompanies, !withdrawn.isEmpty {
+                ForEach(withdrawn.keys.sorted(), id: \.self) { ticker in
+                    Text("Fuera de cobertura por retirada: \(ticker) · \(withdrawn[ticker] ?? "")")
+                        .font(.caption)
+                        .foregroundStyle(NexusTheme.muted)
+                }
+            }
             Text("Pulsa un tema para ver empresas, gráfico y noticias. Un titular (p. ej. Moderna) no compra el sector por sí solo.")
                 .font(.caption2)
                 .foregroundStyle(NexusTheme.muted)
@@ -395,6 +402,7 @@ struct RotationView: View {
             theme.theme, theme.ticker, theme.group, theme.signal,
             (theme.names ?? []).joined(separator: " "),
             (theme.companies ?? []).compactMap(\.ticker).joined(separator: " "),
+            (theme.companies ?? []).compactMap(\.instrument).joined(separator: " "),
             (theme.companies ?? []).compactMap(\.name).joined(separator: " "),
         ]
         .compactMap { $0?.lowercased() }
@@ -424,7 +432,7 @@ struct RotationView: View {
         guard !query.isEmpty else { return }
         let companyHits = filteredThemes.flatMap { $0.companies ?? [] }.compactMap { company -> String? in
             guard let ticker = company.ticker else { return nil }
-            if ticker.lowercased() == query { return ticker }
+            if ticker.lowercased() == query || company.instrument?.lowercased() == query { return ticker }
             if (company.name ?? "").lowercased() == query { return ticker }
             return nil
         }

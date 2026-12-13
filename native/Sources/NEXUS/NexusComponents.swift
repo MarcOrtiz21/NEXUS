@@ -826,7 +826,7 @@ struct NexusCompanyRow: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(NexusTheme.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(company.ticker ?? "—")
+                    Text(company.listingLabel)
                         .font(.caption2.monospaced())
                         .foregroundStyle(NexusTheme.muted)
                 }
@@ -871,7 +871,7 @@ struct NexusCompanyRow: View {
 
     private var accessibilitySummary: String {
         let name = company.name ?? company.ticker ?? "Empresa"
-        let ticker = company.ticker ?? "sin ticker"
+        let ticker = company.listingLabel
         let score = company.score.map { "score \($0) de 100" } ?? "sin score"
         let signal = companyTechnicalLabel(company.action, allowsEntry: allowsEntry)
         let price = number(company.price, digits: 2)
