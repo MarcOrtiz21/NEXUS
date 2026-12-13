@@ -1,5 +1,7 @@
 """Preserva ventanas y procedencia al separar cachés de minigráficos (#14)."""
-import json
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 import unittest
 from datetime import date, datetime, timedelta, timezone
 
@@ -59,6 +61,28 @@ class SparklineCacheProjectionTests(unittest.TestCase):
         })
         self.assertEqual(data["RotationCompanies"]["AAPL"]["price"], 125)
 
+    def test_first_cycle_omits_only_after_a_readable_rotation_write(self):
+        now = datetime(2026, 3, 17, tzinfo=timezone.utc)
+        series = synthetic_bars()
+        data = {"PriceSparklines": {"AAPL": series}, "RotationCompanies": {"AAPL": {"price": 125}}}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            ingestion, "ROTATION_MARKET_CACHE_FILE", Path(tmp) / "dedicated.json"
+        ):
+            def project():
+                saved = ingestion._save_rotation_preview(data, captured_at=now.isoformat(), now=now)
+                return ingestion._market_cache_projection(data, saved)["PriceSparklines"]
+
+            self.assertEqual(project(), {})
+            self.assertEqual(ingestion._load_tier_cache(ingestion.ROTATION_MARKET_CACHE_FILE)["PriceSparklines"]["AAPL"], series[-42:])
+            changed = synthetic_bars(41)
+            data["PriceSparklines"]["AAPL"] = changed
+            with patch("data_ingestion.save_json", side_effect=OSError("sin espacio")), self.assertLogs(level="WARNING"):
+                self.assertEqual(project(), {"AAPL": changed[-42:]})
+            with patch("data_ingestion._load_tier_cache", return_value=None):
+                self.assertEqual(project(), {"AAPL": changed[-42:]})
+            with patch("data_ingestion._load_tier_cache", return_value={"PriceSparklines": {"AAPL": changed[-42:]}}):
+                self.assertEqual(project(), {"AAPL": changed[-42:]})
+
     def test_compact_333_series_budget_includes_both_market_copies_and_rotation(self):
         core = {ingestion._sparkline_alias(ticker) for ticker in ingestion._sparkline_universe()}
         companies = set(ROTATION_COMPANY_TICKERS.values())
@@ -68,8 +92,13 @@ class SparklineCacheProjectionTests(unittest.TestCase):
         rest = ingestion._market_cache_projection(source, dedicated)
         self.assertEqual(set(rest["PriceSparklines"]), core)
         self.assertEqual(set(dedicated["PriceSparklines"]), companies - core)
-        body = lambda value: len(json.dumps(value, separators=(",", ":")).encode())
-        self.assertLess(body(rest) * 2 + body(dedicated), 6_000_000)
+        with tempfile.TemporaryDirectory() as tmp:
+            general, fast, rotation = (Path(tmp) / name for name in ("general.json", "fast.json", "rotation.json"))
+            with patch.object(ingestion, "MARKET_CACHE_FILE", general):
+                ingestion._save_market_cache(rest)
+                ingestion._save_tier_cache(fast, rest)
+                ingestion._save_tier_cache(rotation, dedicated)
+            self.assertLess(sum(p.stat().st_size for p in (general, fast, rotation)), 6_000_000)
         self.assertEqual(len(rest["PriceSparklines"]["XAUUSD"]), 252)
 
 

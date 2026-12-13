@@ -387,6 +387,7 @@ struct ScoreDriver: Codable, Identifiable {
 struct SessionDigest: Codable {
     let hasPrior: Bool?
     let baselineCapturedAt: String?
+    let baselineKind: String?
     let headline: String?
     let summary: String?
     let action: DigestChange?
@@ -399,6 +400,7 @@ struct SessionDigest: Codable {
         case headline, summary, action, score, vix
         case hasPrior = "has_prior"
         case baselineCapturedAt = "baseline_captured_at"
+        case baselineKind = "baseline_kind"
         case rotationCrossings = "rotation_crossings"
         case rotationNote = "rotation_note"
     }
@@ -421,6 +423,7 @@ struct DigestMetric: Codable {
 struct FxGoldDigest: Codable {
     let hasPrior: Bool?
     let baselineCapturedAt: String?
+    let baselineKind: String?
     let headline: String?
     let summary: String?
     let forexAction: DigestChange?
@@ -432,6 +435,7 @@ struct FxGoldDigest: Codable {
         case headline, summary, eurusd, gld
         case hasPrior = "has_prior"
         case baselineCapturedAt = "baseline_captured_at"
+        case baselineKind = "baseline_kind"
         case forexAction = "forex_action"
         case goldBias = "gold_bias"
     }

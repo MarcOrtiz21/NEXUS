@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 from datetime import datetime, timezone
-from typing import Any, Dict
+from typing import Any, Callable, Dict
 
 
 def now_utc_iso() -> str:
@@ -108,6 +108,7 @@ def build_snapshot(
     export: bool = False,
     *,
     automatic: bool = False,
+    history_loader: Callable[[], list[Dict[str, Any]]] | None = None,
 ) -> Dict[str, Any]:
     """
     Construye un snapshot completo de NEXUS.
@@ -121,6 +122,7 @@ def build_snapshot(
     from rotation_engine import RotationEngine
     from risk_filters.news_feed import fetch_news_items
     from history import export_decision_snapshot
+    from history_view import load_history_jsonl
     from decision_intelligence import apply_stance_confidence
     from signal_track_record import evaluate_session_track_record, evaluate_track_record, history_buy_scale
 
@@ -135,7 +137,8 @@ def build_snapshot(
     sentiment_result = getattr(logic, "sentiment_result", None)
     calendar = getattr(logic, "calendar_result", {}) or {}
     # El informe por cierres no recalibra las decisiones ni sus pesos.
-    calibration = evaluate_track_record(forward_days=5, limit=80)
+    history_rows = history_loader() if history_loader else load_history_jsonl(for_snapshot=True)
+    calibration = evaluate_track_record(forward_days=5, limit=80, rows=history_rows)
     history_scale, history_reason = history_buy_scale(calibration)
     decision = DecisionEngine(
         data,
@@ -149,7 +152,8 @@ def build_snapshot(
     apply_stance_confidence(decision, data, calendar)
     rotation = RotationEngine(data).evaluate()
     export_paths = (
-        export_decision_snapshot(data, decision, news_items, market_status=status.value, rotation=rotation)
+        export_decision_snapshot(data, decision, news_items, market_status=status.value,
+                                 rotation=rotation, history_rows=history_rows)
         if export
         else None
     )
@@ -169,7 +173,7 @@ def build_snapshot(
         "news_items": news_items,
         "headlines": [item["title"] for item in news_items],
         "export_paths": export_paths,
-        "track_record": evaluate_session_track_record(),
+        "track_record": evaluate_session_track_record(rows=history_rows),
     }
 
 

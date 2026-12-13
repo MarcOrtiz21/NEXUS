@@ -133,6 +133,8 @@ class DecisionIntelligenceTests(unittest.TestCase):
         rows = [{"captured_at": "a"}, {"captured_at": "b"}]
         self.assertEqual(prior_history_row(rows, exported=True)["captured_at"], "a")
         self.assertEqual(prior_history_row(rows, exported=False)["captured_at"], "b")
+        self.assertEqual(prior_history_row(rows, exported=True, appended=False)["captured_at"], "b")
+        self.assertIs(prior_history_row(rows, exported=True, appended=True), rows[0])
         self.assertIsNone(prior_history_row([{"captured_at": "only"}], exported=True))
 
     def test_session_digest_reports_action_vix_and_rotation_crossings(self):

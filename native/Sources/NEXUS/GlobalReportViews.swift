@@ -651,8 +651,12 @@ struct ReportOverviewContent: View {
         return VStack(alignment: .leading, spacing: 8) {
             NexusSectionHeader(
                 title: "Cambios de sesión",
-                help: "Resume variaciones de score, VIX y cruces de rotación frente a la evaluación anterior."
+                help: "Resume variaciones de score, VIX y cruces de rotación frente a la captura guardada de referencia."
             )
+            if let note = PresentationPolicy.baselineNotice(digest?.baselineKind) {
+                Text(note).font(.nexusCaption).foregroundStyle(NexusTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text(digest?.headline ?? "Sin comparación todavía")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(digest?.hasPrior == true ? NexusTheme.text : NexusTheme.muted)

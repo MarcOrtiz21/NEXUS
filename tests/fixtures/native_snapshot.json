@@ -29,7 +29,7 @@
     "cache_age_seconds": null,
     "captured_at_utc": "2026-01-08T14:00:00+00:00",
     "exported": false,
-    "snapshot_hash": "786dc3a4d829427b7b9100a3f2ee115f900301e31d9aa584158b574ace058d93"
+    "snapshot_hash": "f4e599ff896da38b74546e72833fbe292d02a180cdc783b70de77d47268d4488"
   },
   "block_banner": {
     "action_hint": "ESPERAR",
@@ -354,6 +354,7 @@
   },
   "fx_digest": {
     "baseline_captured_at": "2026-01-08T14:00:00+00:00",
+    "baseline_kind": "last_saved",
     "eurusd": {
       "changed": false,
       "delta": null,
@@ -2099,6 +2100,7 @@
       "to": "ESPERAR"
     },
     "baseline_captured_at": "2026-01-08T14:00:00+00:00",
+    "baseline_kind": "last_saved",
     "has_prior": true,
     "headline": "Sin cambios relevantes desde la última evaluación",
     "rotation_crossings": [],

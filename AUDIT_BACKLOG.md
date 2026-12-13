@@ -211,7 +211,7 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Reconstrucción sin descarga < 1 s (medir con el mismo perfil). Test: dos llamadas seguidas hacen una sola ronda de peticiones; test de equivalencia de enlazado entre la versión antigua y la nueva sobre 30 titulares sintéticos.
 
-### [ ] 14. 36 MB de cachés por guardar un año de velas dos veces · `MEDIDO`
+### [x] 14. 36 MB de cachés por guardar un año de velas dos veces · `MEDIDO`
 
 **Qué pasa.** `fast_market.json` y `market_data.json` pesan 18 MB cada uno; 12 MB de cada uno es `PriceSparklines` (327 tickers × 252 puntos × 9 campos), idéntico en ambos, y se escriben con `indent=2`. La app solo usa los últimos 42 puntos (`_trim_sparklines`).
 
@@ -221,6 +221,8 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 3. Bajar `SPARKLINE_POINTS` a lo que realmente consume alguien (comprobar usos de las 252 sesiones antes: medias de 200 se calculan aparte).
 
 **Hecho cuando.** Las dos cachés suman < 6 MB, los 288 tests pasan y la app muestra los mismos minigráficos.
+
+**Verificado (#14/#28).** En frío se guarda y relee rotación antes de omitir series idénticas; si falla se conservan ambos respaldos. `scripts/benchmark_cold_ingestion.py`: 333 series, 298 empresas, 2.741.883 B entre las dos cachés de mercado y 4.600.318 B entre las cuatro (antes de reordenar: 8.156.374 B). Se comprueban OHLC, 42 puntos de empresas, 252 de núcleo y el respaldo legado; 442 pruebas Python.
 
 ### [ ] 15. Cada respuesta del motor pesa 3,6 MB · `MEDIDO`
 
@@ -246,13 +248,17 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Línea nueva < 8 KB; test de que dos exportaciones idénticas dejan una sola línea; el compactador conserva `captured_at`, acción, score, reparto y precios de todas las filas.
 
-### [ ] 17. El historial completo se lee cinco veces por instantánea · `MEDIDO`
+**Parte técnica verificada (#16).** Con catálogo sintético completo: 80.682 → 3.560 B por línea. No se duplican JSONL/CSV dentro de la misma sesión, incluidas sesiones cortas, salvo cambios de acción, permiso, bloqueo, score, precios o reparto. `scripts/compact_history.py` simula por defecto, solo `--apply` hace copia y sustitución; validado exclusivamente sobre datos temporales. Conserva todas las filas heredadas y su calibración. **Pendiente: decisión de retención.** No se han compactado datos reales.
+
+### [x] 17. El historial completo se lee cinco veces por instantánea · `MEDIDO`
 
 **Qué pasa.** `load_history_jsonl` recorre el archivo entero aunque se pida `limit`; por instantánea hay 5 lecturas completas (2.911 `json.loads`, 0,56 s hoy y creciendo): `native_api.py` ~L257-259 y ~L289, y `utils.py` ~L130.
 
 **Cómo hacerlo.** Cargar una vez por construcción y pasar las filas a `summarize_history`, `load_history_period` y `evaluate_track_record` (añadir parámetro `rows=`). Caché en memoria invalidada por tamaño y fecha de modificación del archivo. Después del punto 16.
 
 **Hecho cuando.** Test que espía la apertura del archivo: una sola lectura por `build_native_snapshot`.
+
+**Verificado (#17).** Lote diferido y caché por archivo, inodo, tamaño y mtime_ns. La calibración usa las 80 filas previas; al exportar se comparte la escritura confirmada con el informe y los periodos de 7/30/90 días. En 580 filas heredadas sintéticas (38.767.780 B), cinco lecturas pasaron a una en frío y cero en caliente; pruebas ASGI reales de GET/POST/versión y de sustitución externa.
 
 ### [ ] 18. La app no se entera cuando el motor ya tiene datos nuevos · `CÓDIGO`
 
@@ -366,7 +372,7 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Test: yfinance simulado caído → VIX y 10 años desde FRED con fuente `FRED:...` y fecha de observación.
 
-### [ ] 28. Escritura de cachés e historial poco robusta · `REVISIÓN`
+### [x] 28. Escritura de cachés e historial poco robusta · `REVISIÓN`
 
 **Qué pasa.** (a) `json.dumps` sin `allow_nan=False`: un NaN de pandas produciría un JSON que luego no se puede leer y se perdería la caché entera. (b) El archivo temporal tiene nombre fijo (`.tmp`) y el bloqueo de `history.py` es solo entre hilos: el motor y la actualización sin app pueden coincidir. (c) Una escritura de historial interrumpida deja una línea a medias que el lector descarta en silencio.
 
@@ -377,6 +383,8 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 ---
 
 ## 4. Pantallas
+
+**Verificado (#28).** JSON estricto y compacto, limpieza de no finitos sin mutar origen, temporales únicos y reemplazo atómico bajo bloqueo `flock`. JSONL y CSV comparten bloqueo entre procesos; las colas truncadas se aíslan sin borrar filas y se cuentan los errores de lectura. Pruebas sintéticas con dos procesos, fallo del reemplazo, UTF-8 truncado y NaN/±∞; 441 Python.
 
 ### [x] 29. Cuatro avisos distintos para decir «no entrar» · `CÓDIGO` + captura
 
@@ -510,6 +518,8 @@ Inspector de activo poco descubrible (añadir pista en la tabla); Historial sin 
 - `prior_history_row` (`decision_intelligence.py` ~L477): en lecturas sin persistir, la «comparación con la anterior» usa la última guardada, que puede ser la misma evaluación; marcarlo o compararlo con la instantánea previa en memoria.
 - API local sin autenticación para `POST /api/native/settings` y `/watchlist`: riesgo bajo en un Mac de un solo usuario; valorar una cabecera compartida.
 - `data/cache/gld_holdings_raw`: 14 archivos y creciendo; antes de limpiar, comprobar qué exige la hoja de ruta del oro sobre conservar originales.
+
+**Parte verificada (#43).** No se inventan pronósticos de oro sin probabilidad (#43 oro). La comparación de sesión y divisas usa la fila anterior solo si se añadió una nueva; las lecturas y los POST sin cambio indican que la última guardada puede ser la misma evaluación. Contrato Python/Swift y fixture, vista sintética y pruebas ASGI. **Pendiente:** autenticación local y política de conservación de originales GLD.
 
 ---
 
