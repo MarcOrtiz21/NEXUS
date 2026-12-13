@@ -59,7 +59,9 @@ def run() -> dict:
         report = progress.snapshot()
         report["companies"] = len(data.get("RotationCompanies") or {})
         report["series"] = len(data.get("PriceSparklines") or {})
-        report["cache_files"] = len(list(Path(tmp).glob("*.json")))
+        caches = list(Path(tmp).glob("*.json"))
+        report["cache_files"] = len(caches)
+        report["cache_bytes"] = sum(p.stat().st_size for p in caches)
         if report["companies"] != len(set(ingestion.ROTATION_COMPANY_TICKERS.values())) or not report["cache_files"]:
             raise RuntimeError("Perfil incompleto: no se recibieron las series sintéticas o no se guardó su caché")
         return report

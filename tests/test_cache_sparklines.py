@@ -1,5 +1,7 @@
 """Preserva ventanas y procedencia al separar cachés de minigráficos (#14)."""
-import json
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 import unittest
 from datetime import date, datetime, timedelta, timezone
 
@@ -68,8 +70,13 @@ class SparklineCacheProjectionTests(unittest.TestCase):
         rest = ingestion._market_cache_projection(source, dedicated)
         self.assertEqual(set(rest["PriceSparklines"]), core)
         self.assertEqual(set(dedicated["PriceSparklines"]), companies - core)
-        body = lambda value: len(json.dumps(value, separators=(",", ":")).encode())
-        self.assertLess(body(rest) * 2 + body(dedicated), 6_000_000)
+        with tempfile.TemporaryDirectory() as tmp:
+            general, fast, rotation = (Path(tmp) / name for name in ("general.json", "fast.json", "rotation.json"))
+            with patch.object(ingestion, "MARKET_CACHE_FILE", general):
+                ingestion._save_market_cache(rest)
+                ingestion._save_tier_cache(fast, rest)
+                ingestion._save_tier_cache(rotation, dedicated)
+            self.assertLess(sum(p.stat().st_size for p in (general, fast, rotation)), 6_000_000)
         self.assertEqual(len(rest["PriceSparklines"]["XAUUSD"]), 252)
 
 

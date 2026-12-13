@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 from collections import deque
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
@@ -34,17 +35,22 @@ def iter_history_jsonl(path: Path = DECISIONS_HISTORY_JSONL) -> Iterator[Dict[st
     """Recorre el histórico en orden de escritura sin cargarlo entero en memoria."""
     if not path.exists():
         return
-    with path.open("r", encoding="utf-8") as fh:
+    discarded = 0
+    with path.open("rb") as fh:
         for line in fh:
-            line = line.strip()
-            if not line:
+            if not line.strip():
                 continue
             try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
+                row = json.loads(line, parse_constant=lambda _: None)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                discarded += 1
                 continue
-            if isinstance(row, dict):
-                yield row
+            if not isinstance(row, dict):
+                discarded += 1
+                continue
+            yield row
+    if discarded:
+        logging.warning("Historial %s: %d filas dañadas descartadas", path.name, discarded)
 
 
 def load_history_jsonl(path: Path = DECISIONS_HISTORY_JSONL, limit: int | None = None) -> List[Dict[str, Any]]:
@@ -63,19 +69,14 @@ def load_history_period(
         return []
 
     rows: deque[tuple[datetime, Dict[str, Any]]] = deque()
-    with path.open("r", encoding="utf-8") as fh:
-        for line in fh:
-            try:
-                row = json.loads(line)
-            except (json.JSONDecodeError, TypeError):
-                continue
-            captured = _parse_timestamp(row.get("captured_at"))
-            if captured is None:
-                continue
-            rows.append((captured, row))
-            cutoff = captured - timedelta(days=days)
-            while rows and rows[0][0] < cutoff:
-                rows.popleft()
+    for row in iter_history_jsonl(path):
+        captured = _parse_timestamp(row.get("captured_at"))
+        if captured is None:
+            continue
+        rows.append((captured, row))
+        cutoff = captured - timedelta(days=days)
+        while rows and rows[0][0] < cutoff:
+            rows.popleft()
     return [row for _, row in rows]
 
 

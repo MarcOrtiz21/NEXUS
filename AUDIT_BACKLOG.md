@@ -366,7 +366,7 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Test: yfinance simulado caído → VIX y 10 años desde FRED con fuente `FRED:...` y fecha de observación.
 
-### [ ] 28. Escritura de cachés e historial poco robusta · `REVISIÓN`
+### [x] 28. Escritura de cachés e historial poco robusta · `REVISIÓN`
 
 **Qué pasa.** (a) `json.dumps` sin `allow_nan=False`: un NaN de pandas produciría un JSON que luego no se puede leer y se perdería la caché entera. (b) El archivo temporal tiene nombre fijo (`.tmp`) y el bloqueo de `history.py` es solo entre hilos: el motor y la actualización sin app pueden coincidir. (c) Una escritura de historial interrumpida deja una línea a medias que el lector descarta en silencio.
 
@@ -377,6 +377,8 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 ---
 
 ## 4. Pantallas
+
+**Verificado (#28).** JSON estricto y compacto, limpieza de no finitos sin mutar origen, temporales únicos y reemplazo atómico bajo bloqueo `flock`. JSONL y CSV comparten bloqueo entre procesos; las colas truncadas se aíslan sin borrar filas y se cuentan los errores de lectura. Pruebas sintéticas con dos procesos, fallo del reemplazo, UTF-8 truncado y NaN/±∞; 441 Python.
 
 ### [x] 29. Cuatro avisos distintos para decir «no entrar» · `CÓDIGO` + captura
 

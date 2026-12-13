@@ -5,7 +5,6 @@ Guarda snapshots auditables en JSONL y un resumen cómodo en CSV.
 """
 
 import csv
-import json
 import logging
 import threading
 from datetime import datetime, timezone
@@ -13,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from config import DECISIONS_HISTORY_CSV, DECISIONS_HISTORY_JSONL, PAPER_PORTFOLIO_JSON
+from storage_io import append_jsonl, compact_json, json_values, writer_lock
 
 _HISTORY_IO_LOCK = threading.RLock()
 
@@ -94,9 +94,9 @@ def export_decision_snapshot(
     market_status: str | None = None,
     rotation: Any = None,
 ) -> Dict[str, str]:
-    snapshot = build_decision_snapshot(
+    snapshot = json_values(build_decision_snapshot(
         data, decision, news_items, market_status=market_status, rotation=rotation
-    )
+    ))
 
     row = {
         "captured_at": snapshot["captured_at"],
@@ -107,32 +107,29 @@ def export_decision_snapshot(
         "score": snapshot["score"],
         "confidence": snapshot["confidence"],
         "favored_assets": ", ".join(snapshot["favored_assets"]),
-        "allocation": json.dumps(snapshot["allocation"], ensure_ascii=False),
+        "allocation": compact_json(snapshot["allocation"]),
         "missing_inputs": ", ".join(snapshot["missing_inputs"]),
         "news_count": snapshot["news_count"],
         "spy_price": snapshot["prices"].get("SPY"),
         "qqq_price": snapshot["prices"].get("QQQ"),
     }
-    with _HISTORY_IO_LOCK:
-        jsonl_path.parent.mkdir(parents=True, exist_ok=True)
-        with jsonl_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(snapshot, ensure_ascii=False) + "\n")
-
+    with _HISTORY_IO_LOCK, writer_lock(jsonl_path):
+        append_jsonl(jsonl_path, snapshot)
         csv_path.parent.mkdir(parents=True, exist_ok=True)
-        exists = csv_path.exists()
+        exists = csv_path.exists() and csv_path.stat().st_size > 0
         with csv_path.open("a", encoding="utf-8", newline="") as fh:
             writer = csv.DictWriter(fh, fieldnames=list(row.keys()))
             if not exists:
                 writer.writeheader()
             writer.writerow(row)
 
-    paper_result = None
-    if snapshot["actionable"]:
-        try:
-            from paper_trading import update_paper_portfolio
-            paper_result = update_paper_portfolio(decision, snapshot["prices"], captured_at=snapshot["captured_at"])
-        except Exception as exc:
-            logging.exception("No se pudo actualizar paper trading: %s", exc)
+        paper_result = None
+        if snapshot["actionable"]:
+            try:
+                from paper_trading import update_paper_portfolio
+                paper_result = update_paper_portfolio(decision, snapshot["prices"], captured_at=snapshot["captured_at"])
+            except Exception as exc:
+                logging.exception("No se pudo actualizar paper trading: %s", exc)
 
     result = {"jsonl": str(jsonl_path), "csv": str(csv_path)}
     if paper_result:

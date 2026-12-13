@@ -25,6 +25,7 @@ from typing import Dict, Any
 from itertools import combinations
 
 from engine_status import SourceAttempt, enter_phase
+from storage_io import save_json
 from config import (
     FRED_API_KEY,
     MARKET_CACHE_FILE,
@@ -607,10 +608,7 @@ def _load_market_cache() -> Dict[str, Any] | None:
 
 def _save_market_cache(data: Dict[str, Any]) -> None:
     try:
-        MARKET_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = MARKET_CACHE_FILE.with_suffix('.tmp')
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.rename(MARKET_CACHE_FILE)
+        save_json(MARKET_CACHE_FILE, data)
     except Exception as e:
         logging.warning(f"No se pudo guardar cache de mercado: {e}")
 
@@ -721,7 +719,6 @@ def _save_tier_cache(
     source: str | None = None,
 ) -> None:
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
         clean = {k: v for k, v in payload.items() if not k.startswith("_")}
         # La caché rápida puede contener velas sin el bloque RotationCompanies.
         if "PriceSparklines" in clean or "RotationCompanies" in clean:
@@ -732,9 +729,7 @@ def _save_tier_cache(
         clean["captured_at"] = captured_at or payload.get("captured_at") or _now_utc_iso()
         if source or payload.get("source"):
             clean["source"] = source or payload.get("source")
-        tmp = path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.rename(path)
+        save_json(path, clean)
     except Exception as exc:
         logging.warning(f"No se pudo guardar cache {path.name}: {exc}")
 

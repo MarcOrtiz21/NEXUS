@@ -6,7 +6,6 @@ recibe el snapshot nuevo); si no, se construye y persiste aquí mismo.
 
 from __future__ import annotations
 
-import fcntl
 import logging
 import sys
 from contextlib import contextmanager
@@ -16,6 +15,7 @@ import requests
 
 from config import CACHE_DIR
 from engine_status import record_scheduled
+from storage_io import file_lock
 
 ENGINE_URL = "http://127.0.0.1:8765"
 REFRESH_TIMEOUT_SECONDS = 600
@@ -24,17 +24,8 @@ LOCK_FILE = CACHE_DIR / ".background_refresh.lock"
 
 @contextmanager
 def single_run() -> Iterator[bool]:
-    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with open(LOCK_FILE, "w") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-            return
-        try:
-            yield True
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+    with file_lock(LOCK_FILE, blocking=False) as acquired:
+        yield acquired
 
 
 def engine_alive(session=requests) -> bool:
