@@ -13,6 +13,10 @@ final class NexusStore: ObservableObject {
     @Published var engineStatus: String = "Buscando motor…"
     @Published var autoRefresh = true
     @Published private(set) var enginePhase: String?
+    @Published private(set) var refreshStartedAt: Date?
+    @Published private(set) var lastAttemptAt: Date?
+    @Published private(set) var lastSuccessfulRefreshAt: Date?
+    @Published private(set) var requestStage = "Comprobando motor"
     private var checkingVersion = false
     private var pendingVersionCheck = false
     /// Fecha real de los datos del snapshot (no la hora de recepción HTTP).
@@ -32,7 +36,7 @@ final class NexusStore: ObservableObject {
     private var engine: EngineProcess?
     private var timer: Timer?
     private let refreshCoordinator = SnapshotRefreshCoordinator()
-    private static let timeoutRecoveryPendingMessage = "La actualización superó el tiempo de espera. Comprobando si el motor guardó la captura…"
+    private static let timeoutRecoveryPendingMessage = "Se agotó la espera; el motor puede seguir trabajando. Comprobando si guardó la captura…"
     private static let timeoutRecoveryUnavailableMessage = "No se pudo confirmar una captura nueva tras el tiempo de espera."
     @Published private var lastFailedRefresh: FailedRefreshKind?
     private var ambiguousRefreshBaseline: NativeSnapshot?
@@ -188,6 +192,10 @@ final class NexusStore: ObservableObject {
         }
         applyRefreshInterval(nextSnapshot.settings?.refreshIntervalSeconds)
         lastCapturedAt = PresentationPolicy.parseSnapshotDate(nextSnapshot.capturedAtUtc)
+        if nextSnapshot.audit?.exported == true, let captured = lastCapturedAt,
+           lastSuccessfulRefreshAt.map({ captured > $0 }) ?? true {
+            lastSuccessfulRefreshAt = captured
+        }
         lastRefresh = PresentationPolicy.snapshotDataDate(for: nextSnapshot)
         lastReceivedAt = receivedAt
         errorMessage = nil
@@ -283,7 +291,7 @@ final class NexusStore: ObservableObject {
             Task { @MainActor in
                 guard let self, !self.isShuttingDown else { return }
                 switch event {
-                case .phase(let phase): self.enginePhase = phase
+                case .phase(let phase): self.enginePhase = self.loading ? phase : nil
                 case .ready: await self.receiveExternalSnapshot()
                 }
             }
@@ -356,6 +364,32 @@ final class NexusStore: ObservableObject {
         await task?.value
     }
 
+    var retryRefreshTitle: String { PresentationPolicy.retryTitle(for: lastFailedRefresh) }
+
+    /// Se consulta únicamente a petición del usuario, no mediante otro sondeo.
+    func checkRefreshProgress() async -> String? {
+        guard let started = refreshStartedAt,
+              let probe = try? await probeEngine(), disposition(for: probe) == .reuse,
+              let version = try? await client.fetchVersion(),
+              refreshStartedAt == started, !Task.isCancelled else { return nil }
+        return PresentationPolicy.observedPhase(version)
+    }
+
+    private func beginRequest(stage: String, recordsAttempt: Bool) {
+        let started = Date()
+        if recordsAttempt { lastAttemptAt = started }
+        refreshStartedAt = started
+        requestStage = stage
+        loading = true
+    }
+
+    private func endRequest() {
+        enginePhase = nil
+        refreshStartedAt = nil
+        loading = false
+        drainPendingVersionCheck()
+    }
+
     var canRetryRefresh: Bool {
         PresentationPolicy.canRetryRefresh(
             failure: lastFailedRefresh,
@@ -385,8 +419,8 @@ final class NexusStore: ObservableObject {
     }
 
     private func performAmbiguousRetry(_ attempt: AmbiguousRefreshAttempt) async {
-        loading = true
-        defer { loading = false; drainPendingVersionCheck() }
+        beginRequest(stage: "Comprobando captura anterior", recordsAttempt: false)
+        defer { endRequest() }
         let check = await checkAmbiguousAttempt(attempt)
         guard !isShuttingDown, !Task.isCancelled else { return }
         switch PresentationPolicy.resolveAmbiguousRetry(
@@ -438,19 +472,20 @@ final class NexusStore: ObservableObject {
         } catch is CancellationError {
             return .inconclusive(errorMessage: errorMessage ?? Self.timeoutRecoveryPendingMessage)
         } catch {
-            return .inconclusive(errorMessage: "\(PresentationPolicy.unconfirmedRefreshMessage) \(error.localizedDescription)")
+            return .inconclusive(errorMessage: PresentationPolicy.refreshFailure(error, ambiguous: true))
         }
     }
 
     private func performRefresh(persist: Bool, automatic: Bool = false) async {
         if errorMessage == Self.timeoutRecoveryPendingMessage { errorMessage = nil }
-        loading = true
-        defer { loading = false; drainPendingVersionCheck() }
+        beginRequest(stage: "Comprobando motor", recordsAttempt: persist)
+        defer { endRequest() }
         let baseline = snapshot
         let attemptID = persist ? UUID() : nil
         var attemptStartedAt: Date?
         do {
             try await ensureEngine()
+            requestStage = persist ? "Esperando actualización" : "Leyendo datos"
             attemptStartedAt = Date()
             let nextSnapshot = try await client.fetchNative(persist: persist, attemptID: attemptID, automatic: automatic)
             guard !isShuttingDown, !Task.isCancelled else { return }
@@ -465,7 +500,7 @@ final class NexusStore: ObservableObject {
                     errorMessage = Self.timeoutRecoveryPendingMessage
                     startTimeoutRecovery(attemptID: attemptID, baseline: baseline, attemptStartedAt: attemptStartedAt)
                 } else {
-                    errorMessage = "\(error.localizedDescription) Reintentar comprobará si se guardó la captura."
+                    errorMessage = PresentationPolicy.refreshFailure(error, ambiguous: true)
                 }
             } else {
                 if persist {
@@ -479,7 +514,7 @@ final class NexusStore: ObservableObject {
                     lastFailedRefresh = .read
                     ambiguousRefreshBaseline = nil
                 }
-                errorMessage = error.localizedDescription
+                errorMessage = PresentationPolicy.refreshFailure(error, ambiguous: false)
             }
         }
     }

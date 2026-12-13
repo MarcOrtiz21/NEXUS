@@ -612,7 +612,7 @@ struct SessionNoticesView: View {
                 if store.loading && primary.kind == .stale {
                     ProgressView().controlSize(.small).accessibilityLabel("Actualizando")
                 } else if primary.kind == .dataError && store.errorMessage != nil && store.canRetryRefresh {
-                    NexusActionButton(title: "Reintentar", systemImage: "arrow.clockwise", disabled: store.loading) {
+                    NexusActionButton(title: store.retryRefreshTitle, systemImage: "arrow.clockwise", disabled: store.loading) {
                         Task { await store.retryLastFailure() }
                     }
                 } else if primary.kind == .stale {

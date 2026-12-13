@@ -47,7 +47,8 @@ struct SourceStatusPanel: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                SourceStatusContent(snapshot: store.snapshot, status: status)
+                SourceStatusContent(snapshot: store.snapshot, status: status,
+                                    lastAttempt: store.lastAttemptAt, lastSuccess: store.lastSuccessfulRefreshAt)
                 if failed {
                     Text("No se pudo consultar el diagnóstico del motor. Las capas corresponden a la última lectura.")
                         .font(.caption).fixedSize(horizontal: false, vertical: true)
@@ -72,10 +73,20 @@ struct SourceStatusPanel: View {
 struct SourceStatusContent: View {
     let snapshot: NativeSnapshot?
     let status: EngineStatus?
+    var lastAttempt: Date? = nil
+    var lastSuccess: Date? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Estado de los datos").font(.headline)
+            Group {
+                LabeledContent("Última actualización correcta", value: displayed(lastSuccess))
+                LabeledContent("Último intento en esta app", value: displayed(lastAttempt))
+                if let phase = status?.phase {
+                    LabeledContent("Fase al consultar", value: PresentationPolicy.phaseLabel(phase))
+                }
+            }
+            .font(.caption.monospacedDigit())
             if let chip = snapshot?.statusChip {
                 HStack {
                     Text("Motor").font(.subheadline.weight(.semibold))
@@ -143,6 +154,10 @@ struct SourceStatusContent: View {
         .font(.caption)
         .foregroundStyle(NexusTheme.text)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func displayed(_ date: Date?) -> String {
+        date?.formatted(date: .abbreviated, time: .standard) ?? "Sin confirmar"
     }
 
     private func statusRow(name: String, state: String?, age: Double?) -> some View {

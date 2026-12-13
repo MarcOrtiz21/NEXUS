@@ -121,6 +121,48 @@ enum PresentationPolicy {
         }
     }
 
+    /// Se muestra el motivo accionable, nunca el cuerpo recibido ni errores internos del decodificador.
+    static func refreshFailure(_ error: Error, ambiguous: Bool) -> String {
+        let message: String
+        switch error as? NexusAPIError {
+        case .engineUnavailable(let reason):
+            message = reason
+        case .engineBusy(let seconds):
+            let delay = seconds.flatMap { $0 > 0 ? "\($0) s" : nil } ?? "unos segundos"
+            message = "El motor está ocupado con otra actualización. Vuelve a intentarlo en \(delay)."
+        case .snapshotTimedOut:
+            message = "El motor agotó el tiempo de cálculo."
+        case .invalidSnapshot, .decoding, .empty:
+            message = "No se pudo interpretar la respuesta del motor. Se conservan los datos anteriores."
+        case .http(let code):
+            message = "El motor devolvió un error (\(code))."
+        case .badURL:
+            message = "No se pudo preparar la conexión con el motor local."
+        case nil:
+            if (error as? URLError)?.code == .timedOut {
+                message = "Se agotó la espera; el motor puede seguir trabajando."
+            } else {
+                message = "No se pudo conectar con el motor local. Comprueba que esté disponible."
+            }
+        }
+        return ambiguous ? "\(message) Comprueba la captura sin repetir la descarga." : message
+    }
+
+    static func retryTitle(for lastFailure: FailedRefreshKind?) -> String {
+        switch retryPlan(for: lastFailure) {
+        case .read: return "Volver a leer"
+        case .fullRefresh: return "Volver a actualizar"
+        case .checkAmbiguousRefresh: return "Comprobar captura"
+        }
+    }
+
+    /// Una consulta puntual de un motor externo no es una fase en directo.
+    static func observedPhase(_ version: NativeVersion) -> String {
+        guard version.building else { return "Sin cálculo al consultar" }
+        guard let phase = version.phase else { return "Cálculo en curso al consultar" }
+        return "Última fase consultada: \(phaseLabel(phase))"
+    }
+
     static func canRetryRefresh(failure: FailedRefreshKind?, hasSnapshot: Bool, hasError: Bool) -> Bool {
         failure != nil || (!hasSnapshot && !hasError)
     }

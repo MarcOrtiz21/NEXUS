@@ -29,6 +29,7 @@ import Darwin
         precondition(PresentationPolicy.tabulatesPlan(width: 1280, kind: "cash"))
         precondition(!PresentationPolicy.tabulatesPlan(width: 1800, kind: "fx"))
         try await verifySourceStatus()
+        try await verifyRefreshFeedback(fixturePath: CommandLine.arguments[1])
         precondition(PresentationPolicy.statusLabel("BLOCKED") == "Pausado por evento")
         precondition(PresentationPolicy.statusLabel("HEALTHY") == "En orden")
         precondition(PresentationPolicy.statusLabel("PANIC") == "Pánico")
@@ -161,6 +162,56 @@ import Darwin
         precondition(!store.state(for: "AAPL", interval: .oneDay, range: .threeMonths,
                                   fallback: [], benchmark: []).loading)
         print("Chart cache checks passed: LRU, visible concurrent refresh, shared cancellation")
+    }
+
+    @MainActor private static func verifyRefreshFeedback(fixturePath: String) async throws {
+        let cases: [(Error, String)] = [
+            (URLError(.timedOut), "puede seguir trabajando"),
+            (NexusAPIError.snapshotTimedOut, "agotó"),
+            (NexusAPIError.engineBusy(retryAfterSeconds: 7), "7 s"),
+            (URLError(.cannotConnectToHost), "conectar"),
+            (NexusAPIError.engineUnavailable("Puerto sin confirmar"), "Puerto sin confirmar"),
+            (NexusAPIError.invalidSnapshot(field: "f", reason: "dato privado"), "interpretar"),
+            (NexusAPIError.decoding(URLError(.badServerResponse)), "interpretar"),
+            (NexusAPIError.empty, "interpretar"),
+            (NexusAPIError.http(502), "502")
+        ]
+        for (error, hint) in cases {
+            let message = PresentationPolicy.refreshFailure(error, ambiguous: false)
+            precondition(message.contains(hint) && !message.contains("dato privado"))
+        }
+        let ambiguous = PresentationPolicy.refreshFailure(NexusAPIError.empty, ambiguous: true)
+        precondition(ambiguous.contains("sin repetir"))
+        let version = try JSONDecoder().decode(NativeVersion.self, from: Data(#"{"building":true,"phase":"companies"}"#.utf8))
+        let idle = try JSONDecoder().decode(NativeVersion.self, from: Data(#"{"building":false,"phase":"companies"}"#.utf8))
+        precondition(PresentationPolicy.observedPhase(version).contains("Empresas"))
+        precondition(!PresentationPolicy.observedPhase(idle).contains("Empresas"))
+        let setup = URLSessionConfiguration.ephemeral
+        setup.protocolClasses = [BusyResponseFixture.self]
+        let store = NexusStore(client: NexusAPIClient(configuration: setup),
+                               root: URL(fileURLWithPath: "/nexus-test"), startsAutomatically: false)
+        defer { store.shutdownOwnedEngine() }
+        let health = #"{"service":"nexus","code_stale":false,"project_root":"/nexus-test"}"#
+        let body = try String(contentsOfFile: fixturePath, encoding: .utf8)
+        BusyResponseFixture.reset(queue: [.http(200, health, [:]), .http(200, body, [:])])
+        await store.refresh(persist: false)
+        precondition(store.lastReceivedAt != nil && store.lastSuccessfulRefreshAt == nil && store.lastAttemptAt == nil)
+        BusyResponseFixture.reset(queue: [.http(200, health, [:]), .http(200, body.replacingOccurrences(of: "\"exported\": false", with: "\"exported\": true"), [:])])
+        await store.refresh(persist: true)
+        let successful = store.lastSuccessfulRefreshAt
+        precondition(successful != nil && store.lastAttemptAt != nil && store.refreshStartedAt == nil)
+        let attempt = store.lastAttemptAt
+        BusyResponseFixture.reset(queue: [.http(200, health, [:]), .http(503, #"{"error":"snapshot_busy","retry_after_seconds":6}"#, [:])])
+        await store.refresh(persist: true)
+        precondition(store.lastSuccessfulRefreshAt == successful && store.lastAttemptAt != attempt)
+        precondition(store.errorMessage?.contains("6 s") == true && store.retryRefreshTitle == "Volver a actualizar")
+        BusyResponseFixture.reset(queue: [.http(200, health, [:]), .http(200, "invalid", [:])])
+        await store.refresh(persist: true)
+        precondition(store.lastSuccessfulRefreshAt == successful && store.retryRefreshTitle == "Comprobar captura")
+        precondition(store.errorMessage?.contains("sin repetir") == true && !store.loading)
+        BusyResponseFixture.reset(queue: [.http(200, health, [:]), .http(204, "", [:])])
+        await store.retryLastFailure()
+        precondition(BusyResponseFixture.requests.count == 2 && BusyResponseFixture.requests.allSatisfy { $0.hasPrefix("GET ") })
     }
 
     @MainActor private static func verifySourceStatus() async throws {

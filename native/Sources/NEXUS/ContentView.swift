@@ -27,6 +27,9 @@ struct ContentView: View {
         VStack(spacing: 0) {
             toolbar
             Divider().opacity(0.2)
+            if let started = store.refreshStartedAt {
+                RefreshProgressRow(started: started).id(started)
+            }
             GeometryReader { proxy in
                 let maxInspector = min(
                     NexusLayout.inspectorMaxWidth,
@@ -347,5 +350,45 @@ struct ContentView: View {
         case .report: return "Lectura ejecutiva de la última evaluación"
         case .charts: return "Terminal multipanel de mercados"
         }
+    }
+}
+
+
+/// El tiempo lo presenta SwiftUI. Solo el proceso propio emite cambios de fase;
+/// para uno reutilizado se ofrece una consulta puntual y se etiqueta como tal.
+struct RefreshProgressRow: View {
+    @EnvironmentObject private var store: NexusStore
+    let started: Date
+    @State private var observation: String?
+    @State private var consulting = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(store.requestStage).fontWeight(.semibold)
+            Text(started, style: .timer).monospacedDigit().fixedSize()
+                .accessibilityLabel("Tiempo transcurrido")
+            if let phase = store.enginePhase {
+                Text(PresentationPolicy.phaseLabel(phase)).foregroundStyle(NexusTheme.accent)
+            } else if let observation {
+                Text(observation).foregroundStyle(NexusTheme.muted)
+            }
+            Spacer(minLength: 8)
+            if store.enginePhase == nil {
+                Button(consulting ? "Consultando…" : "Consultar fase") {
+                    consulting = true
+                    Task {
+                        observation = await store.checkRefreshProgress() ?? "Fase no disponible"
+                        consulting = false
+                    }
+                }
+                .disabled(consulting)
+                .controlSize(.small)
+            }
+        }
+        .font(.subheadline)
+        .padding(.horizontal, NexusLayout.pagePadding)
+        .padding(.vertical, 5)
+        .background(NexusTheme.card)
+        .onChange(of: store.enginePhase) { _, _ in observation = nil }
     }
 }

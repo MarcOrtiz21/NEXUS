@@ -431,13 +431,15 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Verificado (#33).** La tabla responde al ancho real de tarjeta (900 pt); divisas siempre a ancho completo. `PresentationChecks.swift` y renderizados SwiftUI sintéticos en 820/1280/1800 pt muestran la instrucción larga completa, sin puntos suspensivos.
 
-### [ ] 34. Actualizar: sin progreso y con errores del sistema · `CÓDIGO`
+### [x] 34. Actualizar: sin progreso y con errores del sistema · `CÓDIGO`
 
 **Qué pasa.** Una actualización puede durar hasta 5 min con solo un indicador girando. Los errores muestran `error.localizedDescription` («Se ha agotado el tiempo de espera.») sin decir que el motor sigue trabajando.
 
 **Cómo hacerlo.** Mostrar tiempo transcurrido y fase (del campo `building` y fase de `/api/native/version`, punto 18). Tabla de mensajes propios: tiempo agotado, motor ocupado, motor caído, respuesta ilegible. Distinguir «última actualización correcta» de «último intento».
 
 **Hecho cuando.** Cada tipo de error tiene su texto y su acción; test de la tabla de mensajes.
+
+**Verificado (#34).** Tiempo transcurrido de SwiftUI, etapa local y eventos reales del proceso hijo. Para motores reutilizados, «Consultar fase» lee `building` y `phase` de la versión bajo demanda, sin sondeos. Se distinguen intento y captura exportada. Pruebas Swift de mensajes, reintentos por identificador sin duplicar POST y errores sin datos privados; captura sintética a 820 pt. 434 pruebas Python.
 
 ### [ ] 35. Texto muy pequeño y significado solo por color · `CÓDIGO`
 
