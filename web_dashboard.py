@@ -15,6 +15,9 @@ from uuid import UUID
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
+from gold_backtest import load_gold_backtest_report
+from snapshot_transport import NativeSnapshotGZip
+
 from chart_series import ChartSeriesUnavailable, chart_series_service
 from config import WEB_DASHBOARD_HOST, WEB_DASHBOARD_PORT
 from history_view import summarize_history
@@ -29,6 +32,7 @@ from user_settings import (
 )
 
 app = FastAPI(title="NEXUS Dashboard", version="1.18")
+app.add_middleware(NativeSnapshotGZip)
 
 _STARTED_AT = time.time()
 _STARTED_AT_UTC = datetime.fromtimestamp(_STARTED_AT, tz=timezone.utc).isoformat()
@@ -291,6 +295,12 @@ def api_live() -> JSONResponse:
 def api_native() -> JSONResponse:
     """Contrato completo para la app SwiftUI."""
     return _snapshot_response(snapshot_service.get)
+
+
+@app.get("/api/native/gold/backtest")
+def api_native_gold_backtest() -> JSONResponse:
+    """Informe detallado bajo demanda; nunca vuelve a ejecutar el backtest."""
+    return JSONResponse(load_gold_backtest_report())
 
 
 @app.get("/api/native/chart/{ticker}")
