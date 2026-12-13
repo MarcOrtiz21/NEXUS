@@ -363,6 +363,12 @@ def record_gold_snapshot(
 
         short = outlook.get("short_term") or {}
         medium = outlook.get("medium_term") or {}
+        short_probability = _number(short.get("probability_up"))
+        medium_probability = _number(medium.get("probability_up"))
+        missing_probability = any(
+            probability is None or not 0 <= probability <= 100
+            for probability in (short_probability, medium_probability)
+        )
         model_version = str(outlook.get("version") or "unknown")
         fingerprint = str(outlook.get("model_fingerprint") or f"legacy:{model_version}")
         event = policy["trigger_event"] or ""
@@ -381,7 +387,9 @@ def record_gold_snapshot(
         prediction_inserted = 0
         # La predicción contiene todos los factores de entrada; si alguno se
         # rechazó, tampoco se persiste una probabilidad potencialmente contaminada.
-        if prediction_id is None and rejected_future == 0:
+        # Ausencia no significa 50 %. Tampoco confundir un 0 % explícito con
+        # falta de datos. Se conservan las observaciones y la auditoría de corte.
+        if prediction_id is None and rejected_future == 0 and not missing_probability:
             cursor = connection.execute(
                 """
                 INSERT INTO gold_predictions
@@ -398,13 +406,13 @@ def record_gold_snapshot(
                     str(outlook.get("status") or "UNKNOWN"),
                     _number((data.get("Assets") or {}).get("GLD", {}).get("price")),
                     int(short.get("horizon_days") or 21),
-                    float(short.get("probability_up") or 50),
+                    short_probability,
                     float(short.get("score") or 0),
                     str(short.get("label") or "NEUTRAL"),
                     str(short.get("confidence") or "BAJA"),
                     float(short.get("coverage_pct") or 0),
                     int(medium.get("horizon_days") or 63),
-                    float(medium.get("probability_up") or 50),
+                    medium_probability,
                     float(medium.get("score") or 0),
                     str(medium.get("label") or "NEUTRAL"),
                     str(medium.get("confidence") or "BAJA"),
@@ -462,6 +470,7 @@ def record_gold_snapshot(
         "future_observations_rejected": rejected_future,
         "prediction_inserted": prediction_inserted,
         "prediction_blocked_by_cutoff": rejected_future > 0,
+        "prediction_skipped_missing_probability": missing_probability and prediction_id is None,
         "capture_kind": policy["capture_kind"],
         "cutoff_at": policy["cutoff_at"],
         "trigger_event": policy["trigger_event"],
