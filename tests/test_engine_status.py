@@ -166,6 +166,17 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(completed["result"], "error")
         self.assertNotIn("never", json.dumps(completed))
 
+    def test_coverage_uses_complete_cached_sample_and_maintenance_without_a_rebuild(self):
+        from source_quality_report import news_coverage
+        sample = [{"title": str(i), "published_at": "2026-01-04"} for i in range(50)] + [{"title":"sin fecha"}]
+        cached = {"news": {"items": sample[:40], "count": 51, "coverage": news_coverage(sample)}}
+        with patch.object(web_dashboard.snapshot_service, "peek_current", return_value=cached):
+            report = self.read()
+        self.assertEqual(report["news_coverage"]["total"], 51)
+        self.assertEqual(report["news_coverage"]["undated"], 1)
+        self.assertFalse(report["news_coverage"]["truncated"])
+        self.assertIsInstance(report["maintenance_warnings"], list)
+
     def test_inventory_is_complete_even_before_first_download(self):
         names = {row["name"] for row in self.read()["sources"]}
         self.assertTrue({"market", "companies", "fred", "pe", "newsapi", "cftc", "gld", "reserves",

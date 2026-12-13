@@ -256,8 +256,51 @@ enum PresentationPolicy {
         if normalized.contains(where: { $0 == "MISSING" || $0 == "ERROR" }) { return "Huecos" }
         if normalized.contains("STALE") { return "Caducado" }
         if normalized.contains("UNKNOWN") { return "Sin confirmar" }
+        if normalized.contains("PARTIAL") { return "Cobertura parcial" }
         if normalized.contains("OK") { return "Al día" }
         return nil
+    }
+
+    /// Primero la falta de una lectura verificable, luego la caducidad y la
+    /// cobertura parcial; a igual estado, la edad mayor. No mezclar edad y TTL.
+    static func highlightedLayer(_ layers: [FreshnessLayer]) -> FreshnessLayer? {
+        func priority(_ layer: FreshnessLayer) -> (Int, Double) {
+            let age = layer.ageSeconds ?? 0
+            switch layer.status?.uppercased() {
+            case "MISSING", "ERROR", "INVALID": return (4, age)
+            case "STALE": return (3, age)
+            case "PARTIAL": return (2, age)
+            case "OK", "FRESH": return (0, age)
+            default: return (1, age)
+            }
+        }
+        return layers.max { priority($0) < priority($1) }
+    }
+
+    static func compactAge(_ seconds: Double?) -> String {
+        guard let seconds, seconds.isFinite, seconds >= 0, seconds < Double(Int.max) else { return "Sin fecha" }
+        let age = Int(seconds)
+        if age >= 86400 { return "\(age / 86400) d" }
+        if age >= 3600 { return "\(age / 3600) h" }
+        if age >= 60 { return "\(age / 60) min" }
+        return "\(age) s"
+    }
+
+    static func phaseLabel(_ phase: String) -> String {
+        ["market": "Mercado", "companies": "Empresas", "pe": "PER", "fred": "Macro FRED",
+         "gold": "Oro", "cache": "Cachés", "news": "Noticias", "calendar": "Calendarios",
+         "decision": "Evaluación", "report": "Informe"][phase] ?? "Actualización"
+    }
+
+    static func sourceErrorLabel(_ code: String) -> String {
+        switch code {
+        case "Timeout", "TimeoutError", "ConnectTimeout", "ReadTimeout", "Deadline": return "Tiempo agotado"
+        case "NoData": return "Sin datos"
+        case "PartialData": return "Respuesta incompleta"
+        case "ConnectionError", "URLError", "HTTPError", "SSLError", "RequestException": return "Fallo de conexión"
+        case "JSONDecodeError", "ParseError", "InvalidData", "ValueError": return "Respuesta no válida"
+        default: return "No se pudo consultar"
+        }
     }
 
     /// Desglose completo de cobertura de empresas sin ocultar fallos del total (#1).

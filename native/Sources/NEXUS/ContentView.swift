@@ -4,6 +4,7 @@ import AppKit
 struct ContentView: View {
     @EnvironmentObject private var store: NexusStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showingDiagnostics = false
     @AppStorage("nexus.assetInspectorWidth") private var inspectorWidthValue = Double(NexusLayout.inspectorWatchlistWidth)
 
     private func inspectorWidth(maxWidth: CGFloat) -> Binding<CGFloat> {
@@ -234,37 +235,18 @@ struct ContentView: View {
 
     private var toolbarTrailing: some View {
         HStack(spacing: 8) {
-            VStack(alignment: .trailing, spacing: 1) {
-                Text(store.engineStatus)
-                    .font(.caption2)
-                    .foregroundStyle(NexusTheme.muted)
-                if let headline = store.snapshot?.freshness?.headline {
-                    Text(headline)
-                        .font(.caption2)
-                        .foregroundStyle(NexusTheme.toneColor(store.snapshot?.freshness?.tone))
-                } else if let captured = store.snapshot?.capturedAtUtc {
-                    Text("Datos \(relativeAge(from: captured))")
-                        .font(.caption2)
-                        .foregroundStyle(NexusTheme.muted)
-                }
+            Button {
+                showingDiagnostics.toggle()
+            } label: {
+                FreshnessButtonLabel(layers: store.snapshot?.freshness?.layers ?? [], loading: store.loading)
             }
-            .lineLimit(1)
-            .frame(minWidth: 0, maxWidth: 220, alignment: .trailing)
-            .layoutPriority(-1)
+            .buttonStyle(.plain)
+            .fixedSize()
             .help(toolbarFreshnessTooltip)
-
-            if store.loading {
-                ProgressView()
-                    .controlSize(.small)
-                    .help("Actualizando datos")
-                    .accessibilityLabel("Actualizando datos")
+            .accessibilityHint("Muestra el estado de las capas y fuentes de datos")
+            .popover(isPresented: $showingDiagnostics, arrowEdge: .bottom) {
+                SourceStatusPanel().environmentObject(store)
             }
-            VStack(alignment: .trailing, spacing: 2) {
-                Text("MOTOR / SERVICIO").font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(NexusTheme.muted)
-                StatusChipView(chip: store.snapshot?.statusChip).lineLimit(1)
-            }
-            .help("Estado del servicio; no garantiza frescura de mercado, macro o empresas.")
             NexusToolbarButton(
                 systemImage: "gearshape",
                 label: "Ajustes",

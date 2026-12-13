@@ -226,6 +226,13 @@ final class NexusStore: ObservableObject {
         Task { [weak self] in await self?.receiveExternalSnapshot() }
     }
 
+    func fetchDiagnostics() async throws -> EngineStatus {
+        guard disposition(for: try await probeEngine()) == .reuse else {
+            throw NexusAPIError.engineUnavailable("No se ha confirmado el motor de este proyecto.")
+        }
+        return try await client.fetchStatus()
+    }
+
     private func probeEngine() async throws -> EngineProbe {
         let probe = await client.probeEngine()
         try Task.checkCancellation()

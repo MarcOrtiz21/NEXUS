@@ -1953,7 +1953,68 @@ struct GoldSignal: Codable {
     }
 }
 
+struct NewsCoverage: Codable {
+    let total: Int?
+    let dated: Int?
+    let undated: Int?
+    let futureDated: Int?
+    let truncated: Bool?
+    let available: Bool?
+    enum CodingKeys: String, CodingKey {
+        case total, dated, undated, truncated, available
+        case futureDated = "future_dated"
+    }
+}
+
+struct EngineStatus: Decodable {
+    struct Source: Decodable, Identifiable {
+        var id: String { name }
+        let name: String
+        let label: String
+        let status: String
+        let ageSeconds: Double?
+        let items: Int?
+        let durationMs: Double?
+        let lastSuccessUtc: String?
+        let lastErrorUtc: String?
+        let lastError: String?
+        enum CodingKeys: String, CodingKey {
+            case name, label, status, items
+            case ageSeconds = "age_seconds", durationMs = "duration_ms"
+            case lastSuccessUtc = "last_success_utc", lastErrorUtc = "last_error_utc", lastError = "last_error"
+        }
+    }
+    struct Scheduled: Decodable {
+        let status: String
+        let mode: String
+        let finishedAtUtc: String?
+        let capturedAtUtc: String?
+        enum CodingKeys: String, CodingKey {
+            case status, mode
+            case finishedAtUtc = "finished_at_utc", capturedAtUtc = "captured_at_utc"
+        }
+    }
+    struct Warning: Decodable {
+        let title: String
+        let detail: String
+    }
+    let sources: [Source]
+    let scheduledRefresh: Scheduled?
+    let newsCoverage: NewsCoverage?
+    let maintenanceWarnings: [Warning]?
+    let phasesMs: [String: Double]?
+    let durationMs: Double?
+    let result: String?
+    let phase: String?
+    enum CodingKeys: String, CodingKey {
+        case sources, result, phase
+        case scheduledRefresh = "scheduled_refresh", newsCoverage = "news_coverage"
+        case maintenanceWarnings = "maintenance_warnings", phasesMs = "phases_ms", durationMs = "duration_ms"
+    }
+}
+
 struct NewsBlock: Codable {
+    let coverage: NewsCoverage?
     @LossySnapshotRows var items: [NewsItem]?
     let count: Int?
     let sources: [String]?

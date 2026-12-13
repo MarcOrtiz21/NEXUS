@@ -13,6 +13,7 @@ import logging
 from config import GLOBAL_MARKET_LABELS
 from engine_status import enter_phase
 from native_alerts import native_alerts
+from source_quality_report import news_coverage
 from datetime import datetime, timezone
 from typing import Any, Dict
 
@@ -271,6 +272,7 @@ def native_content_hash(snapshot: Dict[str, Any]) -> str:
     content["layers"] = (snapshot.get("freshness") or {}).get("layers")
     content["news"] = [{k: v for k, v in row.items() if k != "captured_at"}
                        for row in (snapshot.get("news") or {}).get("items", []) if isinstance(row, dict)]
+    content["news_coverage"] = (snapshot.get("news") or {}).get("coverage")
     content["sentiment"] = (snapshot.get("news") or {}).get("sentiment")
     content["gold"] = {key: (snapshot.get("gold") or {}).get(key) for key in (
         "outlook", "demand", "positioning", "history", "change", "experiment", "revisions",
@@ -556,6 +558,7 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
             "experiment": gold_experiment,
         },
         "news": {
+            "coverage": news_coverage(news_items),
             "items": news_items[:40],
             "count": len(news_items),
             "sources": sources,

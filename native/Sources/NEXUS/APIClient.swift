@@ -168,6 +168,10 @@ actor NexusAPIClient {
         return try JSONDecoder().decode(type, from: data)
     }
 
+    func fetchStatus() async throws -> EngineStatus {
+        try await metadata("/api/status", as: EngineStatus.self)
+    }
+
     func fetchVersion() async throws -> NativeVersion {
         try await metadata("/api/native/version", as: NativeVersion.self)
     }

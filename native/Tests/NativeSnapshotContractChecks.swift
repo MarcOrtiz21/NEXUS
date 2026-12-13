@@ -10,6 +10,7 @@ enum NativeSnapshotContractChecks {
         let fixture = try Data(contentsOf: URL(fileURLWithPath: fixturePath))
         let root = try object(JSONSerialization.jsonObject(with: fixture))
         let snapshot = try NexusAPIClient.decodeNativeSnapshot(fixture)
+        try expect(snapshot.news?.coverage?.total == 2 && snapshot.news?.coverage?.undated == 2, "news.coverage")
         try expect(snapshot.alerts?.last?.whenUtc == "2026-01-08T16:00:00+00:00", "alerts.when_utc")
         try expect(snapshot.alerts?.first?.level == "warning", "alerts.level")
         try expect(snapshot.globalMarketLabels?["Espana"] == "España", "global_market_labels")

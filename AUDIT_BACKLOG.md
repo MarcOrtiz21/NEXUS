@@ -411,13 +411,15 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Verificado (#31).** Estados y sentimiento con rótulos legibles, regiones separadas de las claves y avisos estructurados en Informe con icono y fecha local; el cálculo conserva sus alertas originales. Contrato Python/Swift (incluido formato antiguo), búsqueda de códigos en Text y compilación release.
 
-### [ ] 32. La antigüedad de los datos se corta en la cabecera · `CÓDIGO` + captura
+### [x] 32. La antigüedad de los datos se corta en la cabecera · `CÓDIGO` + captura
 
 **Qué pasa.** `ContentView.swift` ~L257-268: una línea, ancho máximo 220 pt → «Mercado 16 d · Macro 16 d · obs. 20 oct · E…».
 
 **Cómo hacerlo.** En la cabecera, solo la capa más atrasada y un indicador de color. Al pulsar, panel con una fila por capa y por fuente (edad, estado, último error), alimentado por `/api/status` (punto 21).
 
 **Hecho cuando.** A 820 pt no hay texto cortado; el panel lista todas las fuentes.
+
+**Verificado (#32).** Cabecera a 820 pt sin corte y panel SwiftUI de diagnóstico a 455 pt con tres capas y dos fuentes sintéticas, edad, último error y avisos de mantenimiento. `/api/status` no recalcula; pruebas de prioridad, contrato y dispositivo sin diagnóstico. 432 pruebas Python y comprobaciones Swift.
 
 ### [x] 33. La tabla «Plan por activo» corta la instrucción · captura
 

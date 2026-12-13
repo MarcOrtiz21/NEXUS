@@ -29,7 +29,7 @@
     "cache_age_seconds": null,
     "captured_at_utc": "2026-01-08T14:00:00+00:00",
     "exported": false,
-    "snapshot_hash": "a016e91b1121dc4ea13b835daf885f663716f7e78e5801e7172d0f48999f9d14"
+    "snapshot_hash": "b2548fee619d219fae52ffbca71606517b6b101834b9264b371689ca243af17d"
   },
   "block_banner": {
     "action_hint": "ESPERAR",
@@ -1956,6 +1956,23 @@
   },
   "news": {
     "count": 2,
+    "coverage": {
+      "dated": 0,
+      "future_dated": 0,
+      "scope": "deduplicated_snapshot_sample",
+      "sources": [
+        {
+          "dated": 0,
+          "future_dated": 0,
+          "provider": "desconocido",
+          "source": "Fuente de prueba",
+          "total": 2,
+          "undated": 2
+        }
+      ],
+      "total": 2,
+      "undated": 2
+    },
     "items": [
       {
         "linked_assets": [

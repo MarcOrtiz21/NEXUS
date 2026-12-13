@@ -28,6 +28,7 @@ import Darwin
         precondition(PresentationPolicy.tabulatesPlan(width: 900, kind: "asset"))
         precondition(PresentationPolicy.tabulatesPlan(width: 1280, kind: "cash"))
         precondition(!PresentationPolicy.tabulatesPlan(width: 1800, kind: "fx"))
+        try await verifySourceStatus()
         precondition(PresentationPolicy.statusLabel("BLOCKED") == "Pausado por evento")
         precondition(PresentationPolicy.statusLabel("HEALTHY") == "En orden")
         precondition(PresentationPolicy.statusLabel("PANIC") == "Pánico")
@@ -137,6 +138,26 @@ import Darwin
         precondition(!store.state(for: "AAPL", interval: .oneDay, range: .threeMonths,
                                   fallback: [], benchmark: []).loading)
         print("Chart cache checks passed: LRU, visible concurrent refresh, shared cancellation")
+    }
+
+    @MainActor private static func verifySourceStatus() async throws {
+        let setup = URLSessionConfiguration.ephemeral
+        setup.protocolClasses = [BusyResponseFixture.self]
+        let client = NexusAPIClient(configuration: setup)
+        let body = #"{"sources":[{"name":"fred","label":"FRED","status":"error","last_error":"TimeoutError","duration_ms":31.4,"age_seconds":3600}],"scheduled_refresh":{"status":"ok","mode":"engine"},"news_coverage":{"total":12,"undated":1},"maintenance_warnings":[{"title":"Prueba","detail":"Revisar"}],"phases_ms":{"companies":154}}"#
+        BusyResponseFixture.reset(queue: [.http(200, body, [:])])
+        let status = try await client.fetchStatus()
+        precondition(status.sources.first?.lastError == "TimeoutError" && status.sources.first?.durationMs == 31.4)
+        precondition(status.scheduledRefresh?.mode == "engine" && status.newsCoverage?.undated == 1)
+        precondition(status.phasesMs?["companies"] == 154 && status.maintenanceWarnings?.first?.title == "Prueba")
+        precondition(BusyResponseFixture.requests == ["GET /api/status"])
+        let layers = try JSONDecoder().decode([FreshnessLayer].self, from: Data(
+            #"[{"id":"market","label":"Mercado","age_seconds":60,"status":"OK"},{"id":"macro","label":"Macro","age_seconds":1382400,"status":"STALE"},{"id":"companies","label":"Empresas","age_seconds":260,"status":"PARTIAL"}]"#.utf8
+        ))
+        precondition(PresentationPolicy.highlightedLayer(layers)?.key == "macro")
+        precondition(PresentationPolicy.compactAge(1382400) == "16 d")
+        precondition(PresentationPolicy.compactAge(nil) == "Sin fecha")
+        precondition(PresentationPolicy.freshnessSummaryLabel(statuses: ["OK", "PARTIAL"]) == "Cobertura parcial")
     }
 
     @MainActor private static func verifyVersionedReads(fixturePath: String) async throws {

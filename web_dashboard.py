@@ -20,6 +20,7 @@ import background_refresh
 import engine_status
 from gold_backtest import load_gold_backtest_report
 from snapshot_transport import NativeSnapshotGZip
+from source_quality_report import status_report
 from chart_series import ChartSeriesUnavailable, chart_series_service
 from config import WEB_DASHBOARD_HOST, WEB_DASHBOARD_PORT
 from history_view import summarize_history
@@ -402,6 +403,7 @@ def api_track_record() -> JSONResponse:
 def api_status() -> JSONResponse:
     return JSONResponse({
         **snapshot_service.progress.snapshot(),
+        **status_report(snapshot_service.peek_current()),
         "sources": engine_status.source_status(),
         "scheduled_refresh": engine_status.last_scheduled(background_refresh.LOCK_FILE),
     }, headers={"Cache-Control": "no-store"})
