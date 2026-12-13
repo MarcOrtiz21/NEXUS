@@ -1977,7 +1977,39 @@
     ]
   },
   "paper": {
-    "trade_count": 0
+    "legacy_count": 1,
+    "risk_summary": {
+      "max_drawdown_pct": -0.98,
+      "position_weights": {
+        "CASH": 48.9,
+        "SPY": 51.1
+      }
+    },
+    "trade_count": 1,
+    "trades": [
+      {
+        "allocation": {
+          "CASH": 48.5,
+          "SPY": 51.5
+        },
+        "kind": "rebalance"
+      }
+    ],
+    "valuation_count": 3,
+    "valuations": [
+      {
+        "kind": "legacy",
+        "portfolio_value": 100000
+      },
+      {
+        "kind": "valuation",
+        "portfolio_value": 102000
+      },
+      {
+        "kind": "valuation",
+        "portfolio_value": 101000
+      }
+    ]
   },
   "rotation": {
     "themes": [

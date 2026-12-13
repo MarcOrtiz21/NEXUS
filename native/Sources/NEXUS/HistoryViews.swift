@@ -2355,7 +2355,7 @@ struct PaperView: View {
                     Text("Sirve para comprobar si las señales habrían protegido o hecho crecer la cartera.")
                         .font(.caption)
                         .foregroundStyle(NexusTheme.muted)
-                    Text("Se actualiza al reevaluar con persistencia y rebalancea a la asignación operativa, sin comisiones ni ejecución real.")
+                    Text("Cada captura operativa actualiza el valor. Solo se rebalancea si un peso objetivo cambia más de 0,5 puntos respecto al último reparto ejecutado.")
                         .font(.caption)
                         .foregroundStyle(NexusTheme.muted)
                 }
@@ -2412,7 +2412,7 @@ struct PaperView: View {
 
                 NexusAdaptiveGrid(minimumWidth: 340) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("DECISIÓN APLICADA")
+                        Text("ÚLTIMA SEÑAL OPERATIVA")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(NexusTheme.accent)
                         Text(paper?.portfolio?.lastAction ?? "—")
@@ -2430,13 +2430,13 @@ struct PaperView: View {
                         Text("ASIGNACIÓN ACTUAL")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(NexusTheme.accent)
-                        let allocation = paper?.trades?.last?.allocation ?? store.snapshot?.decision?.allocation ?? [:]
+                        let allocation = paper?.riskSummary?.positionWeights ?? [:]
                         ForEach(allocation.sorted(by: { $0.value > $1.value }), id: \.key) { key, value in
                             HStack {
                                 Text(key).frame(width: 48, alignment: .leading)
                                 ProgressView(value: Double(value), total: 100)
                                     .tint(key == "CASH" ? NexusTheme.good : NexusTheme.accent)
-                                Text("\(value)%").frame(width: 38, alignment: .trailing)
+                                Text(String(format: "%.1f%%", value)).frame(width: 54, alignment: .trailing)
                             }
                             .font(.caption)
                         }
@@ -2446,10 +2446,15 @@ struct PaperView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("ÚLTIMOS CAMBIOS SIMULADOS")
+                    Text("ÚLTIMOS REBALANCEOS SIMULADOS")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(NexusTheme.accent)
-                    let changed = (paper?.trades ?? []).filter { $0.actionChanged == true }.suffix(8).reversed()
+                    if let count = paper?.valuationCount {
+                        Text("\(count) valoraciones · \(paper?.tradeCount ?? 0) rebalanceos · \(paper?.legacyCount ?? 0) registros heredados")
+                            .font(.caption)
+                            .foregroundStyle(NexusTheme.muted)
+                    }
+                    let changed = (paper?.trades ?? []).filter { $0.kind == "rebalance" }.suffix(8).reversed()
                     if changed.isEmpty {
                         Text("No hay cambios de asignación recientes.")
                             .foregroundStyle(NexusTheme.muted)
@@ -2572,7 +2577,7 @@ struct PaperView: View {
     }
 
     private func equityPoints(_ paper: PaperBlock?) -> [PaperEquityPoint] {
-        let trades = paper?.trades ?? []
+        let trades = paper?.valuations ?? paper?.trades ?? []
         let dated = trades.compactMap { trade -> (Date, PaperTrade)? in
             guard let raw = trade.capturedAt,
                   let date = ISO8601DateFormatter.nexus.date(from: raw)
@@ -2603,12 +2608,12 @@ struct PaperView: View {
     }
 
     private func largestHoldingLabel(_ paper: PaperBlock?) -> String {
-        guard let largest = paper?.portfolio?.holdings?.max(by: { $0.value < $1.value }) else { return "—" }
+        guard let largest = paper?.riskSummary?.positionWeights?.max(by: { $0.value < $1.value }) else { return "—" }
         return "\(largest.key) \(String(format: "%.0f%%", largest.value))"
     }
 
     private func portfolioRisk(_ paper: PaperBlock?) -> String {
-        guard let holdings = paper?.portfolio?.holdings, !holdings.isEmpty else { return "—" }
+        guard let holdings = paper?.riskSummary?.positionWeights, !holdings.isEmpty else { return "—" }
         let risk = holdings.reduce(0.0) { total, item in
             total + item.value / 100 * (store.snapshot?.assets?[item.key]?.volatility20d ?? 0)
         }

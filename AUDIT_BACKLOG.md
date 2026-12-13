@@ -121,13 +121,15 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Regresión.** Pruebas sobre viernes intradía → lunes, fechas futuras e inválidas, calendario fuera de cobertura, cartera y medición de aciertos. La suite Python pasa 351 pruebas.
 
-### [ ] 7. La cartera simulada registra una «operación» por cada captura · `MEDIDO`
+### [x] 7. La cartera simulada registra una «operación» por cada captura · `MEDIDO`
 
 **Qué pasa.** `paper.trade_count = 579`, exactamente las líneas de `decisions.jsonl`. `update_paper_portfolio` (`paper_trading.py` ~L60-110) se llama en cada exportación (`history.py` ~L127) y añade una fila a `paper_trades.jsonl` aunque el reparto no cambie (`action_changed: false`).
 
 **Cómo hacerlo.** Separar valoración de operación: si el reparto normalizado es igual al último (tolerancia 0,5 puntos), actualizar solo el valor de la cartera en `paper_portfolio.json` y no añadir fila. Añadir fila únicamente cuando cambie el reparto. `trade_count` cuenta operaciones reales; añadir `valuation_count` si hace falta.
 
 **Hecho cuando.** Test en `tests/test_paper_trading.py`: tres exportaciones con el mismo reparto → una sola fila; cambio de reparto → segunda fila. El valor de cartera sigue actualizándose.
+
+**Verificado en 4C.** Las capturas operativas se valoran en `paper_valuations.jsonl`; solo se registra el reparto inicial o un cambio de más de 0,5 pp frente al objetivo ejecutado, con precios disponibles. La curva, pesos y caída máxima siguen las valoraciones, incluidas las antiguas como `legacy` sin reescribirlas ni contarlas como operaciones. Pruebas: exportación real con insumos sintéticos en `tests/test_paper_trading.py`, contrato Python/Swift y compilación nativa.
 
 ### [x] 8. Motor ocupado devuelve error 500 · `CÓDIGO`
 

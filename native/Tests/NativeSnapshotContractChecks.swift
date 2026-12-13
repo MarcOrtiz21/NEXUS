@@ -26,6 +26,12 @@ enum NativeSnapshotContractChecks {
         try expect(snapshot.gold?.demand?.official?.reserves?.first?.tonnes == 12.5, "gold.demand.official.reserves")
         try expect(snapshot.news?.items?.count == 2 && snapshot.forex?.headlines?.count == 2, "news.items / forex.headlines")
 
+        try expect(snapshot.paper?.tradeCount == 1 && snapshot.paper?.valuationCount == 3, "operaciones distintas de valoraciones")
+        try expect(snapshot.paper?.legacyCount == 1 && snapshot.paper?.valuations?.first?.kind == "legacy", "valoraciones heredadas")
+        try expect(snapshot.paper?.trades?.first?.allocation?["SPY"] == 51.5, "objetivo ejecutado fraccionario")
+        try expect(snapshot.paper?.riskSummary?.positionWeights?["SPY"] == 51.1, "peso valorado, no participaciones")
+        try expect(snapshot.paper?.riskSummary?.maxDrawdownPct == -0.98, "caída sobre valoraciones")
+
         let news = try object(root["news"])
         let titles = snapshot.news?.items?.map(\.title)
         let rows = try array(news["items"])

@@ -2091,6 +2091,9 @@ struct PaperBlock: Codable {
     let benchmarkReturnPct: Double?
     let alphaVsSpyPct: Double?
     let tradeCount: Int?
+    let valuationCount: Int?
+    let legacyCount: Int?
+    let valuations: [PaperTrade]?
     let benchmarkValid: Bool?
     let dataWarnings: [String]?
     let portfolio: PaperPortfolio?
@@ -2102,6 +2105,9 @@ struct PaperBlock: Codable {
         case benchmarkReturnPct = "benchmark_return_pct"
         case alphaVsSpyPct = "alpha_vs_spy_pct"
         case tradeCount = "trade_count"
+        case valuationCount = "valuation_count"
+        case legacyCount = "legacy_count"
+        case valuations
         case benchmarkValid = "benchmark_valid"
         case dataWarnings = "data_warnings"
         case portfolio, trades
@@ -2114,6 +2120,9 @@ struct PaperBlock: Codable {
         benchmarkReturnPct = Self.flexDouble(c, .benchmarkReturnPct)
         alphaVsSpyPct = Self.flexDouble(c, .alphaVsSpyPct)
         tradeCount = try c.decodeIfPresent(Int.self, forKey: .tradeCount)
+        valuationCount = try c.decodeIfPresent(Int.self, forKey: .valuationCount)
+        legacyCount = try c.decodeIfPresent(Int.self, forKey: .legacyCount)
+        valuations = try c.decodeIfPresent([PaperTrade].self, forKey: .valuations)
         benchmarkValid = try c.decodeIfPresent(Bool.self, forKey: .benchmarkValid)
         dataWarnings = try c.decodeIfPresent([String].self, forKey: .dataWarnings)
         portfolio = try c.decodeIfPresent(PaperPortfolio.self, forKey: .portfolio)
@@ -2132,11 +2141,13 @@ struct PaperBlock: Codable {
 struct PaperRiskSummary: Codable {
     let maxDrawdownPct: Double?
     let largestExposure: PaperExposure?
+    let positionWeights: [String: Double]?
     let concentrationHhi: Double?
     let scenarios: [PaperScenario]?
     enum CodingKeys: String, CodingKey {
         case maxDrawdownPct = "max_drawdown_pct"
         case largestExposure = "largest_exposure"
+        case positionWeights = "position_weights"
         case concentrationHhi = "concentration_hhi"
         case scenarios
     }
@@ -2176,14 +2187,15 @@ struct PaperTrade: Codable, Identifiable {
     let capturedAt: String?
     let action: String?
     let score: Int?
-    let allocation: [String: Int]?
+    let kind: String?
+    let allocation: [String: Double]?
     let portfolioValue: Double?
     let benchmarkValue: Double?
     let pnlSinceLastPct: Double?
     let actionChanged: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case action, score, allocation
+        case action, score, allocation, kind
         case capturedAt = "captured_at"
         case portfolioValue = "portfolio_value"
         case benchmarkValue = "benchmark_value"
