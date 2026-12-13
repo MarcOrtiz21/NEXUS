@@ -224,16 +224,6 @@ struct OverviewView: View {
         }
     }
 
-    private var dataQualityCard: some View {
-        NexusSummaryMetricCard(
-            title: "Calidad de datos",
-            value: freshnessShort,
-            hint: store.snapshot?.freshness?.headline ?? store.engineStatus,
-            tone: NexusTheme.toneColor(store.snapshot?.freshness?.tone),
-            help: "Frescura por capa: mercado (Yahoo), macro (FRED/PER) y empresas. No es una sola hora de captura."
-        )
-    }
-
     private var comparisonCard: some View {
         let vs = store.snapshot?.comparison?.vsYesterday ?? store.snapshot?.comparison?.vsPrevious
         return VStack(alignment: .leading, spacing: 10) {
@@ -283,184 +273,6 @@ struct OverviewView: View {
         .nexusCard(padding: 10)
     }
 
-    private var rankingCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            NexusSectionHeader(
-                title: "Ranking de activos",
-                help: "Score técnico 0–100. La columna de la derecha es la lectura del activo, no el permiso operativo."
-            )
-            let ranked = (decision?.assetScores ?? [:]).sorted { ($0.value.score ?? 0) > ($1.value.score ?? 0) }
-            ForEach(Array(ranked.prefix(5).enumerated()), id: \.element.key) { index, element in
-                let ticker = element.key
-                let asset = element.value
-                Button {
-                    store.showAsset(ticker)
-                } label: {
-                    HStack(alignment: .center, spacing: 8) {
-                        Text("\(index + 1)")
-                            .font(.caption2.monospacedDigit().weight(.bold))
-                            .foregroundStyle(NexusTheme.muted)
-                            .frame(width: 14, alignment: .leading)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(asset.label ?? ticker)
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                            Text("1M \(formatPct(asset.momentum1m)) · 3M \(formatPct(asset.momentum3m))")
-                                .font(.caption2)
-                                .foregroundStyle(NexusTheme.muted)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        VStack(alignment: .trailing, spacing: 3) {
-                            Text(asset.score.map { "\($0)" } ?? "—")
-                                .font(.caption.monospacedDigit().weight(.bold))
-                                .foregroundStyle(NexusTheme.toneColor(asset.action))
-                            Text(rankingMovement(ticker))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(rankingMovementColor(ticker))
-                            Text(rankingInstruction(ticker, asset.action))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(NexusTheme.toneColor(rankingInstruction(ticker, asset.action)))
-                                .lineLimit(1)
-                                .multilineTextAlignment(.trailing)
-                        }
-                        Image(systemName: "chevron.right")
-                            .font(.caption2)
-                            .foregroundStyle(NexusTheme.muted)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Abrir detalle técnico de \(asset.label ?? ticker)")
-                if index < min(4, ranked.count - 1) {
-                    Divider().opacity(0.12)
-                }
-            }
-        }
-        .nexusCard()
-    }
-
-    private var allocationCard: some View {
-        let operational = (decision?.allocation ?? [:]).filter { $0.value > 0 }.sorted { $0.value > $1.value }
-        let macro = decision?.macroAllocation ?? [:]
-        return VStack(alignment: .leading, spacing: 10) {
-            NexusSectionHeader(
-                title: "Asignación de cartera",
-                help: "El % es peso sobre 100 de cartera. La barra de arriba es lo que manda ahora; abajo, lo que usaría el modelo si se abriera."
-            )
-            if !operational.isEmpty {
-                allocationStack(operational)
-            }
-            ForEach(operational, id: \.key) { key, value in
-                HStack(spacing: 8) {
-                    Text(allocationLabel(key))
-                        .frame(minWidth: 88, alignment: .leading)
-                    ProgressView(value: Double(value), total: 100)
-                        .tint(key == "CASH" ? NexusTheme.good : NexusTheme.accent)
-                    Text("\(value)%")
-                        .font(.caption.monospacedDigit().weight(.semibold))
-                        .frame(width: 36, alignment: .trailing)
-                    Text(plan?.allowsEntry == true ? "ahora" : (key == "CASH" ? "ahora" : "bloqueo"))
-                        .font(.caption2)
-                        .foregroundStyle(NexusTheme.muted)
-                        .frame(width: 52, alignment: .trailing)
-                }
-                .font(.caption)
-            }
-            if stalePresentation.showsConditionalAllocation, !macro.isEmpty, macro != decision?.allocation {
-                Divider().opacity(0.12)
-                Text("SI SE ABRIERA · peso de cartera")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(NexusTheme.warn)
-                allocationStack(macro.filter { $0.value > 0 }.sorted { $0.value > $1.value })
-                Text(allocationSummary(macro))
-                    .font(.caption2)
-                    .foregroundStyle(NexusTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .nexusCard()
-    }
-
-    private func allocationStack(_ items: [Dictionary<String, Int>.Element]) -> some View {
-        GeometryReader { geo in
-            HStack(spacing: 1) {
-                ForEach(items, id: \.key) { key, value in
-                    Rectangle()
-                        .fill(allocationColor(key))
-                        .frame(width: max(2, geo.size.width * CGFloat(value) / 100))
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-        }
-        .frame(height: 12)
-    }
-
-    private func allocationColor(_ key: String) -> Color {
-        switch key.uppercased() {
-        case "CASH": return NexusTheme.good
-        case "SPY", "QQQ": return NexusTheme.accent
-        case "TLT": return NexusTheme.warn
-        case "GLD": return Color.orange
-        default: return NexusTheme.muted
-        }
-    }
-
-    private func allocationLabel(_ key: String) -> String {
-        switch key.uppercased() {
-        case "SPY": return "S&P 500"
-        case "QQQ": return "Nasdaq"
-        case "TLT": return "Bonos"
-        case "GLD": return "Oro"
-        case "UUP": return "Dólar"
-        case "CASH": return "Liquidez"
-        case "EURUSD": return "Euro/USD"
-        default: return key
-        }
-    }
-
-    private var newsPulseCard: some View {
-        let news = store.snapshot?.news
-        let sentiment = news?.sentiment
-        return VStack(alignment: .leading, spacing: 9) {
-            Text("PULSO DE NOTICIAS")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(NexusTheme.accent)
-            HStack(alignment: .firstTextBaseline) {
-                Text(PresentationPolicy.statusLabel(sentiment?.dominant, fallback: "Sin datos"))
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(NexusTheme.toneColor(sentiment?.dominant))
-                Spacer()
-                Text("\(news?.count ?? 0) titulares")
-                    .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(NexusTheme.muted)
-            }
-            if let details = sentiment?.details, !details.isEmpty {
-                Text(details)
-                    .font(.caption)
-                    .foregroundStyle(NexusTheme.muted)
-                    .lineLimit(4)
-            }
-            if let narratives = news?.narratives?.narratives {
-                ForEach(narratives.prefix(2)) { narrative in
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(NexusTheme.toneColor(narrative.dominantTone))
-                            .frame(width: 6, height: 6)
-                        Text(narrative.topic ?? "Tema")
-                            .font(.caption.weight(.semibold))
-                        Spacer()
-                        Text("\(narrative.headlineCount ?? 0)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(NexusTheme.muted)
-                    }
-                }
-            }
-        }
-        .nexusCard()
-        .nexusInteractive(label: "Abrir noticias") { store.selected = .news }
-        .help("Abrir noticias")
-    }
-
     private func macroRow(_ label: String, _ value: Double?, suffix: String) -> some View {
         HStack {
             Text(LocalizedStringKey(label)).foregroundStyle(NexusTheme.muted)
@@ -496,29 +308,6 @@ struct OverviewView: View {
         return "Estrés"
     }
 
-    private func rankingMovement(_ ticker: String) -> String {
-        guard let delta = rankingDelta(for: ticker) else { return "sin comparación" }
-        if let rankDelta = delta.rankDelta, rankDelta != 0 {
-            return rankDelta > 0 ? "↑ \(rankDelta) puestos" : "↓ \(abs(rankDelta)) puestos"
-        }
-        if let scoreDelta = delta.scoreDelta {
-            return "score \(scoreDelta >= 0 ? "+" : "")\(String(format: "%.1f", scoreDelta))"
-        }
-        return "sin cambio"
-    }
-
-    private func rankingInstruction(_ ticker: String, _ technical: String?) -> String {
-        guard let leg = plan?.legs?.first(where: { $0.ticker == ticker }) else {
-            return technical ?? "—"
-        }
-        if leg.now == "NO ABRIR" { return "NO ABRIR ahora" }
-        if leg.now == "COMPRAR", let weight = leg.openWeight {
-            return "COMPRAR \(weight)%"
-        }
-        if let now = leg.now, !now.isEmpty { return now }
-        return technical ?? "—"
-    }
-
     private func sparkline(for ticker: String) -> [SparklinePoint] {
         store.snapshot?.sparklines?[ticker]
             ?? store.snapshot?.sparklines?["^\(ticker)"]
@@ -527,17 +316,6 @@ struct OverviewView: View {
 
     private func number(_ value: Double?) -> String {
         value.map { String(format: "%.1f", $0) } ?? "—"
-    }
-
-    private func rankingMovementColor(_ ticker: String) -> Color {
-        guard let delta = rankingDelta(for: ticker) else { return NexusTheme.muted }
-        let value = Double(delta.rankDelta ?? 0) + (delta.scoreDelta ?? 0)
-        return value > 0 ? NexusTheme.good : value < 0 ? NexusTheme.bad : NexusTheme.muted
-    }
-
-    private func rankingDelta(for ticker: String) -> RankingDelta? {
-        store.snapshot?.rankingDelta?[ticker]
-            ?? store.snapshot?.assetRanking?.first { $0.ticker == ticker }
     }
 
     private func market(_ key: String) -> Double? {
