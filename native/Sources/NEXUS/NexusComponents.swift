@@ -470,76 +470,57 @@ struct NexusStanceCard: View {
     }
 
     private var planByAsset: some View {
-        let isTabular = contentWidth >= 680
-        let chartWidth = max(78, contentWidth * 0.12)
-        let technicalWidth = max(70, contentWidth * 0.11)
-        let actionWidth = max(72, contentWidth * 0.13)
-        let openWidth = max(140, contentWidth * 0.18)
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 8) {
-                Text("PLAN POR ACTIVO")
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        let isTabular = legs.contains { PresentationPolicy.tabulatesPlan(width: contentWidth, kind: $0.kind) }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Text("PLAN POR ACTIVO").frame(maxWidth: .infinity, alignment: .leading)
                 if isTabular {
-                    Color.clear.frame(width: chartWidth, height: 1)
-                    Text("TÉCNICA")
-                        .frame(width: technicalWidth, alignment: .trailing)
-                    Text("AHORA")
-                        .frame(width: actionWidth, alignment: .trailing)
+                    Color.clear.frame(width: 110, height: 1)
+                    Text("TÉCNICA").frame(width: 86, alignment: .trailing)
+                    Text("AHORA").frame(width: 104, alignment: .trailing)
                     if showsConditionalAllocation {
-                        Text("SI SE ABRE")
-                            .frame(width: openWidth, alignment: .trailing)
+                        Text("SI SE ABRE").frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
             }
-            .font(.caption2.weight(.bold))
+            .font(.caption.weight(.bold))
             .foregroundStyle(NexusTheme.muted)
             ForEach(legs) { leg in
-                if isTabular {
-                    HStack(alignment: .center, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(leg.label ?? leg.ticker ?? "Activo")
-                                .font(.caption.weight(.semibold))
-                            Text(leg.weightNote ?? leg.verb ?? "")
-                                .font(.caption2)
-                                .foregroundStyle(NexusTheme.muted)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        NexusMiniSparkline(
-                            points: sparkline(for: leg),
-                            width: min(120, chartWidth),
-                            height: 26
-                        )
-                        .frame(width: chartWidth)
+                if PresentationPolicy.tabulatesPlan(width: contentWidth, kind: leg.kind) {
+                    HStack(alignment: .center, spacing: 10) {
+                        assetDescription(leg)
+                        NexusMiniSparkline(points: sparkline(for: leg), width: 110, height: 26)
+                            .frame(width: 110)
                         Text(technicalLabel(for: leg))
-                            .font(.caption2.monospacedDigit().weight(.bold))
+                            .font(.caption.monospacedDigit().weight(.bold))
                             .foregroundStyle(technicalColor(for: leg))
-                            .frame(width: technicalWidth, alignment: .trailing)
+                            .frame(width: 86, alignment: .trailing)
                         Text(leg.now ?? "—")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(NexusTheme.toneColor(leg.now))
-                            .frame(width: actionWidth, alignment: .trailing)
+                            .frame(width: 104, alignment: .trailing)
                         if showsConditionalAllocation {
                             Text(openColumn(leg))
                                 .font(.caption.weight(.semibold))
                                 .multilineTextAlignment(.trailing)
-                                .frame(width: openWidth, alignment: .trailing)
-                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
                         }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(leg.label ?? leg.ticker ?? "Activo").font(.caption.weight(.semibold))
-                        Text(leg.weightNote ?? "").font(.caption2).foregroundStyle(NexusTheme.muted)
-                        HStack(alignment: .top, spacing: 12) {
-                            Text("Técnica \(technicalLabel(for: leg))").foregroundStyle(technicalColor(for: leg))
-                            Text(leg.now ?? "—").foregroundStyle(NexusTheme.toneColor(leg.now))
-                            if showsConditionalAllocation {
-                                Text(openColumn(leg)).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }.font(.caption2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Divider().opacity(0.35)
+                        assetDescription(leg)
+                        Text("Técnica: \(technicalLabel(for: leg))  ·  Ahora: \(leg.now ?? "—")")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NexusTheme.toneColor(leg.now))
+                        if showsConditionalAllocation {
+                            Text("Si se abre: \(openColumn(leg))")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
-                    Divider().opacity(0.2)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if let weightCaption, !weightCaption.isEmpty {
@@ -549,6 +530,17 @@ struct NexusStanceCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func assetDescription(_ leg: SessionPlanLeg) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(leg.label ?? leg.ticker ?? "Activo")
+                .font(.caption.weight(.semibold))
+            if let note = leg.weightNote, !note.isEmpty {
+                Text(note).font(.caption).foregroundStyle(NexusTheme.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func assetScore(for leg: SessionPlanLeg) -> (key: String, value: AssetScore)? {

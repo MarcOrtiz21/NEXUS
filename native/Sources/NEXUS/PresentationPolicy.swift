@@ -8,6 +8,11 @@ enum PresentationPolicy {
         return width - sidebar >= 740 ? sidebar : nil
     }
 
+    /// Se mide la tarjeta ya sin panel lateral ni márgenes, no la ventana.
+    static func tabulatesPlan(width: CGFloat, kind: String?) -> Bool {
+        width >= 900 && kind != "fx"
+    }
+
     /// Cuatro bandas visuales iguales, pero umbrales numéricos desiguales.
     static func vixPosition(_ value: Double) -> Double {
         guard value.isFinite else { return 0 }

@@ -411,13 +411,15 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** A 820 pt no hay texto cortado; el panel lista todas las fuentes.
 
-### [ ] 33. La tabla «Plan por activo» corta la instrucción · captura
+### [x] 33. La tabla «Plan por activo» corta la instrucción · captura
 
 **Qué pasa.** La columna «Si se abre» muestra «Comprar dólar (…». Anchos fijos como fracción del ancho (`NexusComponents.swift` ~L471-523).
 
 **Cómo hacerlo.** Columna de instrucción flexible con ajuste de línea; por debajo de ~900 pt, filas apiladas (ya existe `isTabular`). La fila de divisas, a ancho completo.
 
 **Hecho cuando.** Capturas a 820, 1280 y 1800 pt sin puntos suspensivos en instrucciones.
+
+**Verificado (#33).** La tabla responde al ancho real de tarjeta (900 pt); divisas siempre a ancho completo. `PresentationChecks.swift` y renderizados SwiftUI sintéticos en 820/1280/1800 pt muestran la instrucción larga completa, sin puntos suspensivos.
 
 ### [ ] 34. Actualizar: sin progreso y con errores del sistema · `CÓDIGO`
 
