@@ -104,6 +104,7 @@ FAST_CACHE_KEYS = (
     "Series_CapturedAt", "Series_ObservedAt",
 )
 SPARKLINE_POINTS = 252
+ROTATION_SPARKLINE_POINTS = 42
 
 ROTATION_CACHE_KEYS = (
     "RotationCompanies",
@@ -672,6 +673,11 @@ def _apply_cache_fallback(data: Dict[str, Any], cache: Dict[str, Any] | None) ->
             if curve_q.get("source") == "FRED:DGS10-DGS2":
                 continue
         detail = "fallback desde cache local"
+        if key == "PriceSparklines" and isinstance(value, dict) and isinstance(data.get(key), dict) and data[key]:
+            # La caché general aún puede contener una serie núcleo que la
+            # rápida no tenga. Una serie local de rotación no debe bloquearla.
+            data[key] = {**value, **data[key]}
+            continue
         if key in CACHE_METRIC_GROUPS:
             group_status = "STALE" if stale else "UNKNOWN"
             fallback_stamp = cache.get("captured_at") if isinstance(cache.get("captured_at"), str) else None
@@ -1112,6 +1118,10 @@ def _apply_rotation_cache(
             )
         data["RotationCompanies"] = merged
 
+    dedicated_sparklines = _rotation_only_sparklines(cache)
+    if dedicated_sparklines:
+        data["PriceSparklines"] = {**(data.get("PriceSparklines") or {}), **dedicated_sparklines}
+
     if isinstance(top_age, (int, float)):
         current_age = data.get("_cache_age_seconds")
         data["_cache_age_seconds"] = max(float(current_age or 0), float(top_age))
@@ -1453,6 +1463,50 @@ def _sparkline_universe() -> set[str]:
         + list(GLOBAL_MARKET_TICKERS.values())
         + ["^VIX", "SPY", "GC=F"]
     )
+
+
+def _rotation_only_sparklines(payload: Dict[str, Any] | None) -> Dict[str, list]:
+    """La rotación almacena sus minigráficos; las otras capas conservan sus velas.
+
+    No se renormaliza rel_spy ni se desecha OHLC: los 42 puntos son los mismos que
+    ya mostraba el cliente. Los cruces entre catálogos, GLD y XAUUSD permanecen
+    en el mercado y no pierden su ventana de 252 sesiones.
+    """
+    points = (payload or {}).get("PriceSparklines")
+    if not isinstance(points, dict):
+        return {}
+    core = {_sparkline_alias(ticker) for ticker in _sparkline_universe()}
+    rotation = set(ROTATION_COMPANY_TICKERS.values()) - core
+    return {
+        ticker: rows[-ROTATION_SPARKLINE_POINTS:]
+        for ticker, rows in points.items()
+        if ticker in rotation and isinstance(rows, list) and rows
+    }
+
+
+def _market_cache_projection(
+    payload: Dict[str, Any], rotation_cache: Dict[str, Any] | None,
+) -> Dict[str, Any]:
+    """Mientras el archivo de rotación no tenga la serie idéntica, deja respaldo.
+
+    El cache de rotación se lee antes de decidir qué descartar. No se presupone
+    que una escritura fallida (o pendiente justo ahora) se haya guardado.
+    """
+    points = payload.get("PriceSparklines")
+    if not isinstance(points, dict):
+        return payload
+    preview = _rotation_only_sparklines(payload)
+    if not preview:
+        return payload
+    dedicated = _rotation_only_sparklines(rotation_cache)
+    return {
+        **payload,
+        "PriceSparklines": {
+            ticker: preview.get(ticker, rows)
+            for ticker, rows in points.items()
+            if ticker not in preview or preview[ticker] != dedicated.get(ticker)
+        },
+    }
 
 
 def _build_ohlc_sparklines(
@@ -3362,8 +3416,9 @@ def fetch_market_data(
 
     core_sane = "VIX" not in sanity_rejected and "SPY" not in sanity_rejected
     if market_live and data.get("VIX") is not None and data.get("US10Y") is not None and core_sane:
-        _save_market_cache(data)
-        fast_payload = _extract_tier_payload(data, FAST_CACHE_KEYS)
+        market_payload = _market_cache_projection(data, rotation_cache if have_rotation else None)
+        _save_market_cache(market_payload)
+        fast_payload = _extract_tier_payload(market_payload, FAST_CACHE_KEYS)
         if fast_payload:
             _save_tier_cache(
                 FAST_MARKET_CACHE_FILE, fast_payload,
@@ -3381,6 +3436,9 @@ def fetch_market_data(
     # cuando una fuente macro concreta no haya respondido en este ciclo.
     rotation_payload = _extract_tier_payload(data, ROTATION_CACHE_KEYS)
     if rotation_cache_updated and rotation_payload:
+        company_sparklines = _rotation_only_sparklines(data)
+        if company_sparklines:
+            rotation_payload["PriceSparklines"] = company_sparklines
         _save_tier_cache(
             ROTATION_MARKET_CACHE_FILE, rotation_payload,
             captured_at=captured_at, source="yfinance:companies",
