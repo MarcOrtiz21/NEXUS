@@ -21,6 +21,15 @@ enum NativeSnapshotContractChecks {
         try expect(snapshot.decision?.actionable == true && snapshot.decision?.staleSince == nil, "decision.actionable / stale_since")
         try expect(snapshot.settings?.refreshIntervalSeconds == 600 && snapshot.watchlist == ["SPY", "GLD"], "settings / watchlist")
         try expect(snapshot.freshness?.layers?.first(where: { $0.key == "market" })?.ageSeconds == 15, "freshness.layers")
+        let companiesLayer = snapshot.freshness?.layers?.first(where: { $0.key == "companies" })
+        try expect(
+            companiesLayer?.fresh == 1
+                && companiesLayer?.stale == 0
+                && companiesLayer?.missing == 1
+                && companiesLayer?.total == 2
+                && companiesLayer?.cooldown == 0,
+            "freshness.layers.companies breakdown"
+        )
         try expect(snapshot.assets?["SPY"]?.price == 123.45 && snapshot.sparklines?["SPY"]?.first?.value == 123.45, "assets / sparklines")
         try expect(snapshot.rotation?.themes?.first?.companies?.first?.ticker == "TEST", "rotation.themes.companies")
         try expect(snapshot.gold?.demand?.official?.reserves?.first?.tonnes == 12.5, "gold.demand.official.reserves")

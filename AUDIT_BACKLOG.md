@@ -44,7 +44,7 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 ## 1. Errores que falsean lo que se ve
 
-### [ ] 1. Los precios de las empresas de rotación se quedan congelados · `MEDIDO`
+### [x] 1. Los precios de las empresas de rotación se quedan congelados · `MEDIDO`
 
 **Qué pasa.** `rotation_companies.json` tiene `captured_at = 2026-11-06T08:16` pese a las actualizaciones del 9 y 10 de noviembre; la cabecera muestra «Empresas 289/299 · 4 d». En `fetch_market_data` (bloque «1b», ~L1422-1468), cuando la caché está «completa» (≥90 %, `_rotation_cache_complete`) solo se descargan los tickers sin precio. Son siempre los mismos 10, fallan, `rotation_cache_updated` queda en `False` y la caché no se vuelve a guardar nunca. Efecto: 292 de 423 entradas de calidad salen `STALE` de forma permanente.
 
@@ -55,6 +55,8 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 4. El total de la cabecera debe excluir los tickers marcados como muertos y mostrarlos aparte.
 
 **Hecho cuando.** Test nuevo en `tests/test_data_cache.py`: caché al 96 % con 10 tickers sin precio y `captured_at` viejo → tras `fetch_market_data(refresh=True)` con yfinance simulado se descargan los 289 vivos y cambia `captured_at`. Segundo test: un ticker con 3 fallos no se reintenta dentro de las 24 h.
+
+**Verificado en 4A.** Al caducar `rotation_companies.json` (o si la cobertura fresca de elegibles baja del 90 % o es manual), bloque `1b` descarga todos los símbolos activos no enfriados en lugar de quedarse en los faltantes. Se guardan `RotationCompanies_CapturedAt`, `RotationCompanies_AsOf` y `failed_tickers` por símbolo: en un refresco parcial cada símbolo que falla conserva su último precio y su `captured_at`/`as_of` reales (`STALE`) sin rejuvenecer ni al guardar ni al releer. El enfriamiento de 24 h tras 3 fallos seguidos solo se aplica a fallos atribuibles al símbolo dentro de lotes con respuesta válida; una caída del proveedor o de un lote completo no penaliza símbolos. `Freshness.companies`, `/api/native` (`Models.swift`, fixture) y la app distinguen actualizadas (`fresh`), con último precio (`stale`) y sin datos (`missing`) sin ocultar fallos del total. Verificado en `tests/test_rotation_refresh.py`, `NativeSnapshotContractChecks.swift` y `PresentationChecks.swift`.
 
 ### [x] 2. Diez tickers que nunca responden y tres huérfanos en caché · `MEDIDO`
 

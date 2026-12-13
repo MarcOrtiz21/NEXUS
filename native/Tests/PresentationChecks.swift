@@ -1461,6 +1461,23 @@ import Darwin
 
         let discontinuedCurve = PresentationPolicy.yieldCurveCaption(value: nil, asOf: "2026-03-01", status: "DISCONTINUED", us2yAsOf: "2026-03-01")
         precondition((discontinuedCurve ?? "").contains("caducada"))
+
+        // #1 Desglose de empresas en cabecera sin ocultar fallos del total.
+        let partialCompanies = FreshnessLayer(
+            key: "companies", label: "Empresas", ageSeconds: 0,
+            ageLabel: "280/299 act. · 9 últ. precio · 10 sin datos · ahora",
+            status: "PARTIAL", asOf: "2026-03-17",
+            available: 289, total: 299, fresh: 280, stale: 9, missing: 10, cooldown: 3, coveragePct: 96.7
+        )
+        let summary = PresentationPolicy.companiesFreshnessSummary(layer: partialCompanies)
+        precondition(summary == "Empresas: 280/299 actualizadas · 9 con último precio · 10 sin datos (3 en espera 24 h)")
+
+        let legacyCompanies = FreshnessLayer(
+            key: "companies", label: "Empresas", ageSeconds: 120,
+            ageLabel: "289/299 · 2 min", status: "PARTIAL", asOf: nil,
+            available: 289, total: 299, fresh: nil, stale: nil, missing: nil, cooldown: nil, coveragePct: 96.7
+        )
+        precondition(PresentationPolicy.companiesFreshnessSummary(layer: legacyCompanies) == "Empresas: 289/299 disponibles")
     }
 }
 

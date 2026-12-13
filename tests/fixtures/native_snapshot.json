@@ -288,7 +288,7 @@
     }
   },
   "freshness": {
-    "headline": "Mercado ahora · ses. 7 ene · Macro 2 min · obs. 7 ene · Empresas 1/2 · 4 min",
+    "headline": "Mercado ahora · ses. 7 ene · Macro 2 min · obs. 7 ene · Empresas 1/2 act. · 1 sin datos · 4 min",
     "layers": [
       {
         "age_label": "ahora · ses. 7 ene",
@@ -313,13 +313,17 @@
         "total": null
       },
       {
-        "age_label": "1/2 · 4 min",
+        "age_label": "1/2 act. · 1 sin datos · 4 min",
         "age_seconds": 240,
         "as_of": null,
         "available": 1,
+        "cooldown": 0,
         "coverage_pct": null,
+        "fresh": 1,
         "id": "companies",
         "label": "Empresas",
+        "missing": 1,
+        "stale": 0,
         "status": "PARTIAL",
         "total": 2
       }
@@ -1815,7 +1819,7 @@
       "unhealthy": 0
     },
     "freshness": {
-      "headline": "Mercado ahora · ses. 7 ene · Macro 2 min · obs. 7 ene · Empresas 1/2 · 4 min",
+      "headline": "Mercado ahora · ses. 7 ene · Macro 2 min · obs. 7 ene · Empresas 1/2 act. · 1 sin datos · 4 min",
       "layers": [
         {
           "age_label": "ahora · ses. 7 ene",
@@ -1840,13 +1844,17 @@
           "total": null
         },
         {
-          "age_label": "1/2 · 4 min",
+          "age_label": "1/2 act. · 1 sin datos · 4 min",
           "age_seconds": 240,
           "as_of": null,
           "available": 1,
+          "cooldown": 0,
           "coverage_pct": null,
+          "fresh": 1,
           "id": "companies",
           "label": "Empresas",
+          "missing": 1,
+          "stale": 0,
           "status": "PARTIAL",
           "total": 2
         }
