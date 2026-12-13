@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import stat
 import json
 import re
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from time import time_ns
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -146,6 +149,7 @@ class ChartSeriesService:
         self.points = points
         self._inflight: dict[tuple[str, str, str], threading.Event] = {}
         self._lock = threading.Lock()
+        self._disk_lock = threading.Lock()
 
     def get(
         self,
@@ -252,20 +256,74 @@ class ChartSeriesService:
 
     def _load(self, ticker: str, interval: str, range_name: str) -> dict[str, Any] | None:
         path = self._cache_path(ticker, interval, range_name)
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            if (
-                not isinstance(payload, dict)
-                or payload.get("ticker") != ticker
-                or (quote_listing(ticker) and payload.get("yf_ticker") != provider_symbol(ticker))
-                or payload.get("interval") != interval
-                or payload.get("range") != range_name
-                or not isinstance(payload.get("points"), list)
-            ):
+        with self._disk_lock:
+            try:
+                with path.open(encoding="utf-8") as handle:
+                    payload = json.load(handle)
+                    if (
+                        not isinstance(payload, dict)
+                        or payload.get("ticker") != ticker
+                        or (quote_listing(ticker) and payload.get("yf_ticker") != provider_symbol(ticker))
+                        or payload.get("interval") != interval
+                        or payload.get("range") != range_name
+                        or not isinstance(payload.get("points"), list)
+                    ):
+                        return None
+                    # atime is our explicit retention marker (also works on
+                    # filesystems with relaxed automatic access-time updates).
+                    # Freshness continues to use the unchanged fetched_at value.
+                    try:
+                        mtime_ns = os.fstat(handle.fileno()).st_mtime_ns
+                        os.utime(handle.fileno(), ns=(time_ns(), mtime_ns))
+                    except (OSError, ValueError, TypeError):
+                        pass  # A read-only filesystem is still a usable cache.
+                    return payload
+            except (OSError, ValueError, TypeError):
                 return None
-            return payload
-        except (OSError, ValueError, TypeError):
-            return None
+
+    def prune_cache(self, *, dry_run: bool = True, now: datetime | None = None) -> list[Path]:
+        """List or remove only regular generated series unused for >30 days.
+
+        Disabled at startup; callers must opt in explicitly to deletion.
+        Never follows a symlink beyond the configured chart cache root.
+        """
+        cutoff = ((now or datetime.now(timezone.utc)) - timedelta(days=30)).timestamp()
+        changed: list[Path] = []
+        with self._disk_lock:
+            if self.cache_dir.is_symlink() or not self.cache_dir.is_dir():
+                return changed
+            root = self.cache_dir.resolve()
+            for ticker_dir in sorted(root.iterdir()):
+                if ticker_dir.is_symlink() or not ticker_dir.is_dir() or not re.fullmatch(r"[a-z0-9_]+", ticker_dir.name):
+                    continue
+                for interval_dir in sorted(ticker_dir.iterdir()):
+                    if interval_dir.name not in SUPPORTED_INTERVALS or interval_dir.is_symlink() or not interval_dir.is_dir():
+                        continue
+                    for path in sorted(interval_dir.iterdir()):
+                        range_match = re.fullmatch(r"([a-z0-9]+)-[a-f0-9]{10}\.json", path.name)
+                        if range_match is None or range_match[1] not in SUPPORTED_RANGES:
+                            continue
+                        try:
+                            info = path.lstat()
+                            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                                continue
+                            if max(info.st_atime, info.st_mtime) >= cutoff:
+                                continue
+                            if path.parent.resolve() != interval_dir:
+                                continue
+                            if not dry_run:
+                                # Recheck access time and identity before removal.
+                                current = path.lstat()
+                                if (current.st_ino, current.st_dev, current.st_mtime_ns, current.st_atime_ns) != (
+                                    info.st_ino, info.st_dev, info.st_mtime_ns, info.st_atime_ns
+                                ):
+                                    continue
+                                path.unlink()
+                            changed.append(path.relative_to(root))
+                        except OSError:
+                            # A parallel cache write/removal is not a maintenance failure.
+                            continue
+        return changed
 
     def _is_fresh(self, payload: dict[str, Any]) -> bool:
         try:
@@ -368,10 +426,11 @@ class ChartSeriesService:
         payload: dict[str, Any],
     ) -> None:
         path = self._cache_path(ticker, interval, range_name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(path)
+        with self._disk_lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(path)
 
     def _refresh_in_background(
         self,
@@ -574,3 +633,16 @@ class ChartSeriesService:
 
 
 chart_series_service = ChartSeriesService()
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Revisa la caché regenerable de series de gráficos.")
+    parser.add_argument("--prune-cache", action="store_true", required=True, help="Localiza series sin uso durante 30 días.")
+    parser.add_argument("--apply", action="store_true", help="Borra las series encontradas; sin este argumento solo las lista.")
+    args = parser.parse_args()
+    candidates = chart_series_service.prune_cache(dry_run=not args.apply)
+    print(f"{'Eliminadas' if args.apply else 'Candidatas (simulación)'}: {len(candidates)}")
+    for path in candidates:
+        print(path)

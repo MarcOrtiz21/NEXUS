@@ -1,8 +1,10 @@
 import json
+import os
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pandas as pd
@@ -96,6 +98,51 @@ class ChartSeriesTests(unittest.TestCase):
             paths = list(Path(tmp).rglob("*.json"))
             self.assertEqual(len(paths), 4)
             self.assertEqual(len({path.as_posix() for path in paths}), 4)
+
+    def test_prune_cache_is_dry_run_and_respects_reads_and_other_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "series"
+            service = ChartSeriesService(cache_dir=root)
+            outside = Path(tmp) / "untouched.json"
+            outside.write_text("{}")
+            now = datetime.now(timezone.utc)
+            old = (now - timedelta(days=31)).timestamp()
+            midway = (now - timedelta(days=15)).timestamp()
+            for ticker in ("AAPL", "MSFT", "SPY"):
+                service._save(ticker, "1d", "1y", {
+                    "ticker": ticker, "interval": "1d", "range": "1y",
+                    "points": [], "fetched_at": datetime.fromtimestamp(old, timezone.utc).isoformat(),
+                })
+                path = service._cache_path(ticker, "1d", "1y")
+                age = old if ticker != "SPY" else midway
+                os.utime(path, (age, age))
+
+            candidate = service._cache_path("AAPL", "1d", "1y")
+            read_recently = service._cache_path("MSFT", "1d", "1y")
+            link = service._cache_path("TSLA", "1d", "1y")
+            link.parent.mkdir(parents=True)
+            link.symlink_to(outside)
+            unrelated = candidate.with_name("notes.json")
+            unrelated.write_text("{}")
+            os.utime(unrelated, (old, old))
+            os.utime(outside, (old, old))
+
+            original_mtime = read_recently.stat().st_mtime_ns
+            retained = service._load("MSFT", "1d", "1y")
+            self.assertFalse(service._is_fresh(retained))
+            self.assertEqual(read_recently.stat().st_mtime_ns, original_mtime)
+            self.assertGreater(read_recently.stat().st_atime, old + 1)
+            self.assertEqual(service.prune_cache(now=now), [candidate.relative_to(root)])
+            self.assertTrue(candidate.exists())
+            self.assertEqual(service.prune_cache(dry_run=False, now=now), [candidate.relative_to(root)])
+            self.assertFalse(candidate.exists())
+            for path in (read_recently, unrelated, link, outside):
+                self.assertTrue(path.exists())
+
+            subdir_link = Path(tmp) / "alias"
+            subdir_link.symlink_to(root, target_is_directory=True)
+            alias_service = ChartSeriesService(cache_dir=subdir_link)
+            self.assertEqual(alias_service.prune_cache(dry_run=False, now=now), [])
 
     def test_force_refresh_bypasses_fresh_cache(self):
         with tempfile.TemporaryDirectory() as tmp:

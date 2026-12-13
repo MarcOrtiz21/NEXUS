@@ -50,6 +50,7 @@ struct NexusSparklineCard: View {
     @State private var parsedBenchmark: [CandlePoint] = []
     @State private var cachedNewsFlags: [CandleNewsFlag] = []
     @State private var parseKey = ""
+    @State private var chartOwnerID = UUID()
 
     private var interval: NexusChartInterval {
         synchronizedInterval ?? NexusChartInterval(rawValue: intervalRaw) ?? .oneDay
@@ -340,8 +341,16 @@ struct NexusSparklineCard: View {
                     selectedDate = date
                 }
             }
+            .onDisappear {
+                chartData.removeVisible(owner: chartOwnerID)
+            }
             .task(id: "\(ticker ?? "")|\(interval.rawValue)|\(range.rawValue)") {
-                guard let ticker else { return }
+                guard !Task.isCancelled else { return }
+                guard let ticker else {
+                    chartData.removeVisible(owner: chartOwnerID)
+                    return
+                }
+                chartData.setVisible(owner: chartOwnerID, ticker: ticker, interval: interval, range: range)
                 await chartData.load(
                     ticker: ticker,
                     interval: interval,

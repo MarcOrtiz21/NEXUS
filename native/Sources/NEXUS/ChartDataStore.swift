@@ -44,11 +44,15 @@ final class ChartDataStore: ObservableObject {
 
     typealias Fetcher = (String, NexusChartInterval, NexusChartRange, Bool) async throws -> ChartSeriesPayload
     private let fetcher: Fetcher
+    private let cacheLimit: Int
+    private var accessOrder: [String] = []
+    private var visibleKeys: [UUID: String] = [:]
     private var tasks: [String: Task<ChartSeriesPayload, Error>] = [:]
     private var requestIDs: [String: UUID] = [:]
     private var invalidationTask: Task<Void, Never>?
 
-    init(fetcher: Fetcher? = nil) {
+    init(cacheLimit: Int = 24, fetcher: Fetcher? = nil) {
+        self.cacheLimit = max(1, cacheLimit)
         let client = NexusAPIClient()
         self.fetcher = fetcher ?? { ticker, interval, range, force in
             try await client.fetchChart(ticker: ticker, interval: interval, range: range, refresh: force)
@@ -56,7 +60,7 @@ final class ChartDataStore: ObservableObject {
         invalidationTask = Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: .nexusSnapshotDidRefresh) {
                 guard !Task.isCancelled else { return }
-                await self?.refreshLoaded()
+                await self?.refreshVisible()
             }
         }
     }
@@ -91,11 +95,13 @@ final class ChartDataStore: ObservableObject {
         range: NexusChartRange,
         fallback: [SparklinePoint],
         benchmark: [SparklinePoint],
-        force: Bool = false
+        force: Bool = false,
+        revalidate: Bool = false
     ) async {
         let normalizedTicker = normalized(ticker)
         let key = seriesKey(normalizedTicker, interval: interval, range: range)
-        guard !normalizedTicker.isEmpty else { return }
+        guard !normalizedTicker.isEmpty, !Task.isCancelled else { return }
+        touch(key)
 
         if entries[key] == nil {
             entries[key] = ChartSeriesState(
@@ -106,8 +112,9 @@ final class ChartDataStore: ObservableObject {
                 range: range.rawValue,
                 loading: true
             )
+            trimCache(protecting: key)
         } else {
-            if let state = entries[key], state.loadedRemote, !force,
+            if let state = entries[key], state.loadedRemote, !force, !revalidate,
                !PresentationPolicy.reloadChart(status: state.status, loadedAt: state.loadedAt, now: Date()) { return }
             entries[key]?.loading = true
             entries[key]?.errorMessage = nil
@@ -172,7 +179,9 @@ final class ChartDataStore: ObservableObject {
                 "loaded \(normalizedTicker, privacy: .public) \(interval.rawValue, privacy: .public)/\(range.rawValue, privacy: .public): \(payload.points.count) points in \(elapsedMS, format: .fixed(precision: 1)) ms"
             )
         } catch is CancellationError {
-            // Una petición más reciente ha sustituido a esta.
+            if requestIDs[key] == requestID {
+                entries[key]?.loading = false
+            }
         } catch {
             if requestIDs[key] == requestID {
                 entries[key]?.loading = false
@@ -205,31 +214,78 @@ final class ChartDataStore: ObservableObject {
         )
     }
 
-    func cancel(ticker: String, interval: NexusChartInterval, range: NexusChartRange) {
+    func setVisible(owner: UUID, ticker: String, interval: NexusChartInterval, range: NexusChartRange) {
         let key = seriesKey(ticker, interval: interval, range: range)
+        let previous = visibleKeys.updateValue(key, forKey: owner)
+        if let previous, previous != key {
+            cancelIfHidden(previous)
+        }
+    }
+
+    func removeVisible(owner: UUID) {
+        if let key = visibleKeys.removeValue(forKey: owner) {
+            cancelIfHidden(key)
+        }
+    }
+
+    private func cancelIfHidden(_ key: String) {
+        guard !visibleKeys.values.contains(key) else { return }
+        cancel(key)
+    }
+
+    private func cancel(_ key: String) {
         tasks[key]?.cancel()
         tasks[key] = nil
         requestIDs[key] = nil
         entries[key]?.loading = false
     }
 
-    private func refreshLoaded() async {
-        let loaded = entries
-            .filter { $0.value.loadedRemote }
-            .map(\.value)
-        for state in loaded {
-            guard let interval = NexusChartInterval(rawValue: state.interval),
-                  let range = NexusChartRange(rawValue: state.range) else { continue }
-            let key = seriesKey(state.ticker, interval: interval, range: range)
-            entries[key]?.loadedRemote = false
-            await load(
-                ticker: state.ticker,
-                interval: interval,
-                range: range,
-                fallback: state.points,
-                benchmark: state.benchmark
-            )
+    private func touch(_ key: String) {
+        accessOrder.removeAll { $0 == key }
+        accessOrder.append(key)
+    }
+
+    private func trimCache(protecting key: String) {
+        let visible = Set(visibleKeys.values)
+        while entries.count > cacheLimit {
+            let victim = accessOrder.first { $0 != key && !visible.contains($0) }
+                ?? accessOrder.first { $0 != key }
+            guard let victim else { break }
+            cancel(victim)
+            entries[victim] = nil
+            accessOrder.removeAll { $0 == victim }
         }
+    }
+
+    func refreshVisible() async {
+        let visible = Set(visibleKeys.values)
+        let keys = accessOrder.filter { visible.contains($0) && entries[$0]?.loadedRemote == true }
+        await withTaskGroup(of: Void.self) { group in
+            var remaining = keys.makeIterator()
+            for _ in 0..<4 {
+                guard let key = remaining.next() else { break }
+                group.addTask { await self.revalidateVisible(key) }
+            }
+            while await group.next() != nil {
+                if let key = remaining.next(), !Task.isCancelled {
+                    group.addTask { await self.revalidateVisible(key) }
+                }
+            }
+        }
+    }
+
+    private func revalidateVisible(_ key: String) async {
+        guard visibleKeys.values.contains(key), let state = entries[key], state.loadedRemote,
+              let interval = NexusChartInterval(rawValue: state.interval),
+              let range = NexusChartRange(rawValue: state.range) else { return }
+        await load(
+            ticker: state.ticker,
+            interval: interval,
+            range: range,
+            fallback: state.points,
+            benchmark: state.benchmark,
+            revalidate: true
+        )
     }
 
     private func normalized(_ ticker: String) -> String {
