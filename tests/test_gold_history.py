@@ -95,6 +95,38 @@ class GoldHistoryTests(unittest.TestCase):
             ).fetchall()
         self.assertEqual(revisions, [(0,), (1,)])
 
+    def test_missing_prediction_is_not_persisted_and_does_not_consume_capture_slot(self):
+        incomplete = outlook()
+        del incomplete["short_term"]["probability_up"]
+        timestamp = "2026-09-15T12:00:00+00:00"
+        data = {"VIX": 20, "Assets": {"GLD": {"price": 200}}}
+        skipped = record_gold_snapshot(data, incomplete, captured_at=timestamp, db_path=self.db)
+        self.assertEqual(skipped["observations_inserted"], 1)
+        self.assertTrue(skipped["prediction_skipped_missing_probability"])
+        self.assertEqual(skipped["prediction_inserted"], 0)
+
+        valid = outlook()
+        valid["short_term"]["probability_up"] = 0
+        valid["medium_term"]["probability_up"] = 100
+        saved = record_gold_snapshot(data, valid, captured_at=timestamp, db_path=self.db)
+        self.assertFalse(saved["prediction_skipped_missing_probability"])
+        self.assertEqual(saved["prediction_inserted"], 1)
+        with sqlite3.connect(self.db) as connection:
+            rows = connection.execute(
+                "SELECT short_probability, medium_probability FROM gold_predictions"
+            ).fetchall()
+        self.assertEqual(rows, [(0.0, 100.0)])
+
+    def test_invalid_probability_does_not_turn_into_valid_prediction(self):
+        for index, value in enumerate((None, float("nan"), True, -1, 101, "")):
+            with self.subTest(value=value):
+                invalid = outlook()
+                invalid["medium_term"]["probability_up"] = value
+                result = record_gold_snapshot({}, invalid, captured_at=f"2026-09-{15+index}T12:00:00Z", db_path=self.db)
+                self.assertEqual(result["prediction_inserted"], 0)
+                self.assertTrue(result["prediction_skipped_missing_probability"])
+        self.assertEqual(gold_history_summary(self.db)["predictions"], 0)
+
     def test_rejects_observation_period_after_capture(self):
         result = record_gold_snapshot(
             {

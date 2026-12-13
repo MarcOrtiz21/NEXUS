@@ -17,6 +17,7 @@ NEXUS_TEST_SOURCES="$NEXUS_TEST_ROOT/native/Sources/NEXUS"
 echo "SDK de las pruebas nativas: $NEXUS_TEST_SDK"
 swiftc -parse-as-library -O -sdk "$NEXUS_TEST_SDK" \
   "$NEXUS_TEST_SOURCES/Models.swift" \
+  "$NEXUS_TEST_SOURCES/NavigationPreferences.swift" \
   "$NEXUS_TEST_SOURCES/APIClient.swift" \
   "$NEXUS_TEST_SOURCES/EngineProcess.swift" \
   "$NEXUS_TEST_SOURCES/NexusStore.swift" \

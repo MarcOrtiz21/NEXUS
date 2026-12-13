@@ -2181,6 +2181,7 @@
   "settings": {
     "calendar_block_hours": 6,
     "calendar_blocks_signals": true,
+    "last_view": "history",
     "macos_notifications": false,
     "refresh_interval_seconds": 600,
     "sentiment_blocks_signals": true

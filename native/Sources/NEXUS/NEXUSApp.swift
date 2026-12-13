@@ -6,9 +6,21 @@ struct NEXUSApp: App {
     @StateObject private var store = NexusStore()
     @StateObject private var chartData = ChartDataStore()
     @AppStorage("nexus.app.language") private var languageRaw = AppLanguage.spanish.rawValue
+    @State private var navigationRestored = false
+    private let navigationPreferences = NexusNavigationPreferences()
 
     private var language: AppLanguage {
         AppLanguage(rawValue: languageRaw) ?? .spanish
+    }
+
+    private func restoreNavigation() {
+        guard !navigationRestored else { return }
+        if let item = navigationPreferences.preferredTab(legacy: store.snapshot?.settings?.lastView) {
+            navigationRestored = true
+            store.selected = item
+        } else if store.snapshot != nil {
+            navigationRestored = true
+        }
     }
 
     var body: some Scene {
@@ -22,6 +34,14 @@ struct NEXUSApp: App {
                 .background(WindowConfigurator())
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     Task { await store.receiveExternalSnapshot() }
+                }
+                .onAppear { restoreNavigation() }
+                .onChange(of: store.snapshot != nil) { _, available in
+                    if available { restoreNavigation() }
+                }
+                .onChange(of: store.selected) { _, item in
+                    navigationRestored = true
+                    navigationPreferences.remember(item)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     store.shutdownOwnedEngine()

@@ -227,6 +227,7 @@ struct NativeSettings: Codable {
     var calendarBlocksSignals: Bool?
     var sentimentBlocksSignals: Bool?
     var macosNotifications: Bool?
+    var lastView: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case refreshIntervalSeconds = "refresh_interval_seconds"
@@ -234,6 +235,7 @@ struct NativeSettings: Codable {
         case calendarBlocksSignals = "calendar_blocks_signals"
         case sentimentBlocksSignals = "sentiment_blocks_signals"
         case macosNotifications = "macos_notifications"
+        case lastView = "last_view"
     }
 }
 
