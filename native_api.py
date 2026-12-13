@@ -7,6 +7,8 @@ Reutiliza el motor Python y expone un contrato estable vía FastAPI.
 from __future__ import annotations
 
 import logging
+
+from engine_status import enter_phase
 from datetime import datetime, timezone
 from typing import Any, Dict
 
@@ -219,6 +221,7 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
         if automatic
         else build_snapshot(use_news=True, export=export)
     )
+    enter_phase("report")
     data = raw["data"]
     decision = dict(raw.get("decision_dict") or {})
     freshness_reason = None

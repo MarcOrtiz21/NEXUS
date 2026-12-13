@@ -383,6 +383,7 @@ def api_track_record() -> JSONResponse:
 @app.get("/api/status")
 def api_status() -> JSONResponse:
     return JSONResponse({
+        **snapshot_service.progress.snapshot(),
         "sources": engine_status.source_status(),
         "scheduled_refresh": engine_status.last_scheduled(background_refresh.LOCK_FILE),
     }, headers={"Cache-Control": "no-store"})

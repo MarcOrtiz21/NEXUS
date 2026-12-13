@@ -264,13 +264,15 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Con la app abierta, `launchctl kickstart gui/$(id -u)/com.nexus.background-refresh` se refleja en pantalla en menos de 1 min. Test del endpoint en `tests/test_web_dashboard.py`.
 
-### [ ] 19. La primera actualización tras días tarda 2,5 minutos · `MEDIDO` (causa sin desglosar)
+### [x] 19. La primera actualización tras días tarda 2,5 minutos · `MEDIDO` (causa sin desglosar)
 
 **Qué pasa.** En frío 2,5 min; en caliente 22 s. Sospechas de la revisión: un subproceso de Python nuevo por cada lote de yfinance (`_run_isolated`), `threads=False`, series FRED pedidas en serie.
 
 **Cómo hacerlo.** Primero medir: registrar la duración de cada fase de `fetch_market_data` (mercado, empresas, PER, FRED, oro) y exponerla en el estado del punto 21. Optimizar solo la fase dominante. No reescribir a ciegas.
 
 **Hecho cuando.** Hay tiempos por fase en el registro y una actualización en frío simulada (borrando cachés en una carpeta temporal) baja de 60 s o queda documentado el motivo.
+
+**Medido (#19).** `PYTHONPATH=. .venv/bin/python scripts/benchmark_cold_ingestion.py` usa 4 cachés temporales vacías, procesos reales y 333 series sintéticas (298 empresas): 4,54 s de ingesta local, 3,08 de empresas, 0,71 de mercado y 0,74 de caché. Sin red: no prueba que una actualización real baje de 60 s ni justifica acelerar los proveedores. Las fases reales y sus duraciones se exponen en `/api/status` y el registro; prueba de fase repetida y fallo sin total falseado.
 
 ### [ ] 20. Gráficos: recarga en serie, sin límite en memoria ni limpieza en disco · `CÓDIGO` / `MEDIDO`
 

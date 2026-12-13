@@ -135,6 +135,37 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertIsNone(self.source(name)["last_success_utc"])
         self.assertNotIn("never", json.dumps(self.read()))
 
+    def test_status_measures_real_phase_boundaries_even_after_failure(self):
+        from snapshot_service import SnapshotService
+        clock = [5.0]
+
+        def builder(**kwargs):
+            status.enter_phase("market")
+            clock[0] += .120
+            status.enter_phase("fred")
+            clock[0] += .025
+            status.enter_phase("gold")
+            clock[0] += .500
+            status.enter_phase("fred")
+            clock[0] += .010
+            current = self.read()
+            self.assertEqual(current["phase"], "fred")
+            self.assertEqual(current["phases_ms"]["market"], 120)
+            self.assertEqual(current["phases_ms"]["fred"], 35)
+            raise TimeoutError("never")
+
+        service = SnapshotService(builder=builder)
+        with patch("engine_status.monotonic", side_effect=lambda: clock[0]), \
+             patch.object(web_dashboard, "snapshot_service", service):
+            with self.assertRaises(TimeoutError):
+                service.get(force=True)
+            completed = self.read()
+        self.assertIsNone(completed["phase"])
+        self.assertEqual(completed["phases_ms"]["gold"], 500)
+        self.assertEqual(completed["duration_ms"], 655)
+        self.assertEqual(completed["result"], "error")
+        self.assertNotIn("never", json.dumps(completed))
+
     def test_inventory_is_complete_even_before_first_download(self):
         names = {row["name"] for row in self.read()["sources"]}
         self.assertTrue({"market", "companies", "fred", "pe", "newsapi", "cftc", "gld", "reserves",

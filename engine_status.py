@@ -8,6 +8,7 @@ import math
 import os
 import tempfile
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -166,3 +167,66 @@ def last_scheduled(lock: Path) -> dict[str, Any] | None:
                 "mode": raw["mode"], "status": raw["status"]}
     except (OSError, ValueError):
         return None
+
+
+# Solo una construcción por SnapshotService. ContextVar desacopla las pruebas y
+# peticiones auxiliares de esa construcción aunque FastAPI use varios hilos.
+_PHASES = {"market", "companies", "pe", "fred", "gold", "cache", "news", "calendar", "decision", "report"}
+_active: ContextVar["BuildProgress | None"] = ContextVar("nexus_build", default=None)
+
+
+class BuildProgress:
+    def __init__(self) -> None:
+        self._lock = RLock()
+        self._phase: str | None = None
+        self._result: str | None = None
+        self._times: dict[str, float] = {}
+        self._since = 0.0
+        self._started = 0.0
+        self._duration = 0.0
+
+    @contextmanager
+    def measure(self) -> Iterator[None]:
+        with self._lock:
+            self._phase = None
+            self._result = "running"
+            self._times = {}
+            self._started = monotonic()
+        token = _active.set(self)
+        completed = False
+        try:
+            yield
+            completed = True
+        finally:
+            with self._lock:
+                self.enter(None)
+                self._duration = monotonic() - self._started
+                self._result = "ok" if completed else "error"
+                logger.info("construcción=%s ms=%.2f", self._result, self._duration * 1000)
+            _active.reset(token)
+
+    def enter(self, phase: str | None) -> None:
+        with self._lock:
+            now = monotonic()
+            if self._phase:
+                elapsed = now - self._since
+                self._times[self._phase] = self._times.get(self._phase, 0.0) + elapsed
+                logger.info("fase=%s ms=%.2f", self._phase, elapsed * 1000)
+            self._since = now
+            self._phase = phase
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            times = dict(self._times)
+            now = monotonic()
+            if self._phase:
+                times[self._phase] = times.get(self._phase, 0.0) + now - self._since
+            duration = now - self._started if self._result == "running" else self._duration
+            return {"phase": self._phase, "result": self._result, "duration_ms": round(duration * 1000, 2),
+                    "phases_ms": {key: round(value * 1000, 2) for key, value in times.items()}}
+
+
+def enter_phase(name: str) -> None:
+    build = _active.get()
+    if build is not None and name in _PHASES:
+        build.enter(name)

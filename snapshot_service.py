@@ -16,6 +16,7 @@ from uuid import UUID
 
 from config import NATIVE_SNAPSHOT_TTL_SECONDS
 from native_api import build_native_snapshot
+from engine_status import BuildProgress
 
 DEFAULT_BUSY_WAIT_SECONDS = 25.0
 DEFAULT_CACHED_WAIT_SECONDS = 0.2
@@ -48,6 +49,7 @@ class SnapshotService:
         retry_after_seconds: int = DEFAULT_RETRY_AFTER_SECONDS,
     ) -> None:
         self._builder = builder
+        self.progress = BuildProgress()
         self._ttl_seconds = max(0, int(ttl_seconds))
         self._busy_wait_seconds = max(0.0, float(busy_wait_seconds))
         self._cached_wait_seconds = max(0.0, float(cached_wait_seconds))
@@ -119,11 +121,12 @@ class SnapshotService:
             self._in_flight_attempt = attempt_id if export else None
 
         try:
-            snapshot = (
-                self._builder(export=export, automatic=True)
-                if automatic
-                else self._builder(export=export)
-            )
+            with self.progress.measure():
+                snapshot = (
+                    self._builder(export=export, automatic=True)
+                    if automatic
+                    else self._builder(export=export)
+                )
         except BaseException:
             with self._condition:
                 self._finish_build_locked()

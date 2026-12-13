@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Dict, Any
 from itertools import combinations
 
-from engine_status import SourceAttempt
+from engine_status import SourceAttempt, enter_phase
 from config import (
     FRED_API_KEY,
     MARKET_CACHE_FILE,
@@ -2275,6 +2275,7 @@ def fetch_market_data(
     captured_at = now_utc.isoformat(timespec="seconds")
     market_received_at = now_utc
     market_captured_at = captured_at
+    enter_phase("market")
     market_ttl = effective_fast_market_ttl_seconds()
 
     cache = _load_market_cache()
@@ -2699,6 +2700,7 @@ def fetch_market_data(
         market_attempt.finish("cached" if have_fast else "skipped", len(data.get("Assets") or {}),
                               cached=(fast_cache or {}).get("captured_at"))
 
+    enter_phase("companies")
     # ─── 1b. Detalle de empresas de rotación (caché independiente) ───
     # Estas empresas alimentan la vista detallada, pero no deben bloquear ni
     # encarecer la actualización del snapshot principal.
@@ -2850,6 +2852,7 @@ def fetch_market_data(
             if (data["RotationCompanies"].get(ticker) or {}).get("price") is None and q_key not in data["DataQuality"]:
                 _mark_quality(data, q_key, "yfinance:companies", "MISSING", "sin datos")
 
+    enter_phase("pe")
     # ─── 2. PER del S&P 500 / Large Cap USA ───
     if have_slow:
         logging.info(
@@ -2941,6 +2944,7 @@ def fetch_market_data(
 
         pe_attempt.coverage(sum((data["DataQuality"].get(key) or {}).get("status") == "OK"
                                 for key in ("PE_Forward", "PE_Trailing")), 2)
+        enter_phase("fred")
         fred_attempt = SourceAttempt("fred")
         # ─── 2b. Tipos 2Y y curva de rendimiento (FRED DGS10 − DGS2, misma sesión; ^TNX solo intradía) ───
         if FRED_API_KEY:
@@ -3157,6 +3161,7 @@ def fetch_market_data(
             ):
                 _mark_quality(data, key, "FRED", "MISSING", "FRED_API_KEY no configurada")
 
+        enter_phase("gold")
         fred_duration = fred_attempt.elapsed_ms()
         # ─── 4c. Posicionamiento semanal CFTC/COMEX del oro ───
         # Esta fuente es pública y no depende de FRED. La fecha del informe no
@@ -3227,6 +3232,7 @@ def fetch_market_data(
         data["GoldRevisions"] = fetch_gold_revision_diagnostics(as_of=datetime.fromisoformat(captured_at).date(), refresh=refresh)
 
         # ─── 5. FRED: Liquidez China (M2 YoY) ───
+        enter_phase("fred")
         fred_attempt.resume(fred_duration)
         if FRED_API_KEY:
             logging.info("Descargando M2 China desde FRED...")
@@ -3264,6 +3270,7 @@ def fetch_market_data(
         else:
             fred_attempt.finish("disabled", 0)
 
+    enter_phase("cache")
     data = _apply_cache_fallback(data, cache)
     _tag_rotation_listings(data)
     for key in [

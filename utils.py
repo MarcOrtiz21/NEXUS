@@ -114,6 +114,7 @@ def build_snapshot(
 
     Fuente única de verdad para CLI, desktop y web dashboard.
     """
+    from engine_status import enter_phase
     from data_ingestion import fetch_market_data
     from logic_engine import LogicEngine
     from decision_engine import DecisionEngine
@@ -124,10 +125,13 @@ def build_snapshot(
     from signal_track_record import evaluate_session_track_record, evaluate_track_record, history_buy_scale
 
     data = fetch_market_data(refresh=export, manual=export and not automatic)
+    enter_phase("news")
     news_items = fetch_news_items(budget_seconds=18.0 if export else 8.0, force_refresh=export) if use_news else []
 
+    enter_phase("calendar")
     logic = LogicEngine(data, news_items=news_items if news_items else None)
     status, alerts = logic.evaluate()
+    enter_phase("decision")
     sentiment_result = getattr(logic, "sentiment_result", None)
     calendar = getattr(logic, "calendar_result", {}) or {}
     # El informe por cierres no recalibra las decisiones ni sus pesos.
