@@ -49,6 +49,7 @@ import Darwin
         precondition(result.asOf == "2026-10-08" && result.benchmarkAsOf == "2026-10-09")
         await store.load(ticker: "SMH", interval: .oneDay, range: .threeMonths, fallback: [], benchmark: [])
         precondition(calls == 2)
+        try await verifyChartCacheAndVisibility()
         try await verifyEngineOwnershipPolicy()
         try await verifyEngineProbeAndWrites()
         try await verifyBusyEngineHandling(fixturePath: CommandLine.arguments[1])
@@ -61,6 +62,68 @@ import Darwin
         try await verifyLoopbackRefusal()
         try await verifyParentLoss()
         print("Native presentation checks passed: Overview layout, VIX, density, expiry, stale-to-fresh, request reuse, engine ownership, busy 503, refresh coalescing, timeout recovery, retry policy, market freshness, stale reading mode and macro validation")
+    }
+
+    @MainActor private static func verifyChartCacheAndVisibility() async throws {
+        func payload(_ ticker: String) throws -> ChartSeriesPayload {
+            try JSONDecoder().decode(ChartSeriesPayload.self, from: Data(
+                "{\"ticker\":\"\(ticker)\",\"points\":[],\"status\":\"fresh\",\"interval\":\"1d\",\"range\":\"3mo\"}".utf8
+            ))
+        }
+
+        let lru = ChartDataStore(cacheLimit: 2, fetcher: { ticker, _, _, _ in try payload(ticker) })
+        for ticker in ["AAPL", "MSFT", "AAPL", "NVDA"] {
+            await lru.load(ticker: ticker, interval: .oneDay, range: .threeMonths, fallback: [], benchmark: [])
+        }
+        for ticker in ["AAPL", "NVDA"] {
+            precondition(lru.state(for: ticker, interval: .oneDay, range: .threeMonths,
+                                   fallback: [], benchmark: []).loadedRemote)
+        }
+        precondition(!lru.state(for: "MSFT", interval: .oneDay, range: .threeMonths,
+                                fallback: [], benchmark: []).loadedRemote)
+
+        var active = 0
+        var peak = 0
+        var calls: [String] = []
+        let store = ChartDataStore(fetcher: { ticker, _, _, _ in
+            calls.append(ticker)
+            active += 1
+            peak = max(peak, active)
+            defer { active -= 1 }
+            try await Task.sleep(for: .milliseconds(30))
+            return try payload(ticker)
+        })
+        let owner1 = UUID(), owner2 = UUID(), owner3 = UUID()
+        for (ticker, owner) in [("AAPL", owner1), ("MSFT", owner2), ("NVDA", owner3)] {
+            store.setVisible(owner: owner, ticker: ticker, interval: .oneDay, range: .threeMonths)
+            await store.load(ticker: ticker, interval: .oneDay, range: .threeMonths, fallback: [], benchmark: [])
+        }
+        store.removeVisible(owner: owner3)
+        peak = 0
+        calls.removeAll()
+        await store.refreshVisible()
+        precondition(Set(calls) == ["AAPL", "MSFT"] && calls.count == 2 && peak == 2)
+
+        // Una serie compartida sigue viva hasta que se vaya su último gráfico.
+        let sharedOwner = UUID()
+        store.setVisible(owner: sharedOwner, ticker: "AAPL", interval: .oneDay, range: .threeMonths)
+        let retry = Task { await store.retry(ticker: "AAPL", interval: .oneDay, range: .threeMonths,
+                                             fallback: [], benchmark: []) }
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(250))
+        while !store.state(for: "AAPL", interval: .oneDay, range: .threeMonths,
+                           fallback: [], benchmark: []).loading, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        precondition(store.state(for: "AAPL", interval: .oneDay, range: .threeMonths,
+                                 fallback: [], benchmark: []).loading)
+        store.removeVisible(owner: owner1)
+        precondition(store.state(for: "AAPL", interval: .oneDay, range: .threeMonths,
+                                 fallback: [], benchmark: []).loading)
+        store.removeVisible(owner: sharedOwner)
+        await retry.value
+        precondition(!store.state(for: "AAPL", interval: .oneDay, range: .threeMonths,
+                                  fallback: [], benchmark: []).loading)
+        print("Chart cache checks passed: LRU, visible concurrent refresh, shared cancellation")
     }
 
     @MainActor private static func verifyEngineOwnershipPolicy() async throws {
