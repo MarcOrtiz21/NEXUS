@@ -2324,6 +2324,9 @@ def fetch_market_data(
     - Assets: tendencia, momentum y volatilidad de SPY, QQQ, TLT, GLD y UUP.
     - Forex: métricas de EUR/USD (spot, tendencia, momentum y volatilidad).
     """
+    from fred_reference import daily_reference
+
+    us10y_fred_obs = None
     now_utc = to_utc(now)
     captured_at = now_utc.isoformat(timespec="seconds")
     market_received_at = now_utc
@@ -3443,6 +3446,17 @@ def fetch_market_data(
             ROTATION_MARKET_CACHE_FILE, rotation_payload,
             captured_at=captured_at, source="yfinance:companies",
         )
+
+    treasury_reference = daily_reference(
+        "DGS10",
+        us10y_fred_obs,
+        primary_value=data.get("US10Y"),
+        primary_status=_quality_record(data, "US10Y").get("status", "UNKNOWN"),
+        as_of=now_utc.date(),
+        max_age_days=CADENCE_MAX_OBSERVATION_AGE_DAYS["daily"],
+    )
+    if treasury_reference is not None:
+        data["DailyReferences"] = [treasury_reference]
 
     logging.info("Ingesta de datos completada.")
     return data

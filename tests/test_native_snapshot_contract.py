@@ -23,7 +23,7 @@ class FixtureClock(datetime):
         return datetime.fromisoformat(CAPTURED_AT).astimezone(tz or timezone.utc)
 
 
-def fixture_json() -> str:
+def fixture_json(*, daily_references=None) -> str:
     history_rows = [
         {"captured_at": "2026-01-07T14:00:00+00:00", "score": 61,
          "action": "COMPRAR", "prices": {"SPY": 120.0}},
@@ -85,6 +85,8 @@ def fixture_json() -> str:
              "url": "https://example.invalid/divisas", "linked_assets": ["EURUSD"]},
         ],
     }
+    if daily_references:
+        raw["data"]["DailyReferences"] = daily_references
     settings = {
         "refresh_interval_seconds": 600, "calendar_block_hours": 6, "calendar_blocks_signals": True,
         "sentiment_blocks_signals": True, "macos_notifications": False, "watchlist": ["SPY", "GLD"],
