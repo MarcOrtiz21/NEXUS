@@ -21,7 +21,7 @@ struct SettingsView: View {
                     Text("Ajustes")
                         .font(.title2.weight(.bold))
                     Text("Se aplican al siguiente snapshot.")
-                        .font(.caption)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                 }
                 Spacer(minLength: 8)
@@ -46,7 +46,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 Text("El cambio se aplica inmediatamente. Los análisis generados por el motor conservan el idioma de origen.")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
             .nexusCard()
@@ -55,7 +55,7 @@ struct SettingsView: View {
                 NexusSectionHeader(title: "Apariencia")
                 Toggle("Liquid Glass en navegación y controles", isOn: $liquidGlass)
                 Text("Aplicación inmediata en macOS 26 o posterior. Datos e inspectores opacos; respeta Reducir transparencia, Reducir movimiento y Aumentar contraste.")
-                    .font(.caption2).foregroundStyle(NexusTheme.muted)
+                    .font(.nexusCaption).foregroundStyle(NexusTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .nexusCard()
@@ -92,7 +92,7 @@ struct SettingsView: View {
                 Toggle("Notificaciones de macOS", isOn: $macosNotifications)
                 Toggle("Ocultar avisos de cookies en noticias", isOn: $newsBlockCookieBanners)
                 Text("Notifica al cambiar la acción o al bloquear el calendario. El escudo de cookies no corta scripts: Yahoo y The Guardian dejarían de mostrar el artículo.")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }

@@ -193,11 +193,11 @@ struct NexusSparklineCard: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Label("EVENTOS MACRO · 30 DÍAS", systemImage: "calendar.badge.clock")
-                    .font(.caption2.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(NexusTheme.accent)
                 Spacer(minLength: 8)
                 Text("contexto, no señal")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
 
@@ -215,7 +215,7 @@ struct NexusSparklineCard: View {
                                 .fill(event.blocksSignals == true ? NexusTheme.bad : NexusTheme.warn)
                                 .frame(width: 8, height: 8)
                             Text(calendarEventCode(event))
-                                .font(.system(size: 8, weight: .bold, design: .rounded))
+                                .font(.nexusCaption.weight(.bold))
                                 .foregroundStyle(NexusTheme.text)
                         }
                         .position(
@@ -241,11 +241,11 @@ struct NexusSparklineCard: View {
                             .fill(event.blocksSignals == true ? NexusTheme.bad : NexusTheme.warn)
                             .frame(width: 6, height: 6)
                         Text(event.title ?? "Evento macro")
-                            .font(.caption2.weight(.semibold))
+                            .font(.nexusCaption.weight(.semibold))
                             .lineLimit(1)
                         Spacer(minLength: 3)
                         Text(calendarEventWhen(event))
-                            .font(.caption2.monospacedDigit())
+                            .font(.nexusCaption.monospacedDigit())
                             .foregroundStyle(NexusTheme.muted)
                             .lineLimit(1)
                     }
@@ -284,7 +284,7 @@ struct NexusSparklineCard: View {
     private var errorBanner: some View {
         if let error = series.errorMessage {
             Label(error, systemImage: "exclamationmark.triangle")
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.warn)
                 .lineLimit(2)
         }
@@ -385,7 +385,7 @@ struct NexusSparklineCard: View {
             }
         } else {
             Text(emptyText)
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
         }
     }
@@ -542,16 +542,16 @@ struct NexusSparklineCard: View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(LocalizedStringKey(title))
-                    .font(.caption.weight(.semibold))
+                    .font(.nexusCaption.weight(.semibold))
                     .lineLimit(1)
                 if let instrument = series.instrument, let market = series.market, let currency = series.currency {
                     Text("\(instrument) · \(market) · \(currency)")
-                        .font(.caption2)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if focused {
                     Text("En foco")
-                        .font(.caption2)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.accent)
                 }
             }
@@ -590,11 +590,11 @@ struct NexusSparklineCard: View {
         }()
         return VStack(alignment: .trailing, spacing: 1) {
             Text(priceText(highlighted.close))
-                .font(.caption.monospacedDigit().weight(.bold))
+                .font(.nexusCaption.monospacedDigit().weight(.bold))
                 .foregroundStyle(highlighted.bullish ? NexusTheme.good : NexusTheme.bad)
             Text(formatPct(change))
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle((change ?? 0) >= 0 ? NexusTheme.good : NexusTheme.bad)
+                .font(.nexusCaption.monospacedDigit())
+                .foregroundStyle(variationTone(change))
         }
         .nexusInteractive(label: "Poner \(title) en foco") { onFocus?() }
     }
@@ -612,7 +612,7 @@ struct NexusSparklineCard: View {
     private var highlightedPrice: some View {
         if let highlighted = selectedPoint ?? parsed.last {
             Text(priceText(highlighted.close))
-                .font(.caption.monospacedDigit().weight(.bold))
+                .font(.nexusCaption.monospacedDigit().weight(.bold))
                 .foregroundStyle(highlighted.bullish ? NexusTheme.good : NexusTheme.bad)
         }
     }
@@ -634,7 +634,7 @@ struct NexusSparklineCard: View {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Text("Velas")
-                        .font(.caption2)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                     intervalPicker
                 }
@@ -649,11 +649,11 @@ struct NexusSparklineCard: View {
             }
             HStack(spacing: 8) {
                 Text("Velas")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                 intervalPicker
                 Text("Rango")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                 rangePicker
                 Spacer(minLength: 0)
@@ -691,7 +691,7 @@ struct NexusSparklineCard: View {
             HStack(spacing: 5) {
                 ProgressView().controlSize(.small)
                 Text("Cargando")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
             .help("Cargando la serie completa sin bloquear el snapshot general.")
@@ -809,6 +809,7 @@ struct NexusSparklineCard: View {
             }
             .menuStyle(.borderlessButton)
             .help("Más acciones del gráfico")
+            .accessibilityLabel("Más acciones del gráfico")
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -881,7 +882,7 @@ struct NexusSparklineCard: View {
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         } else {
             Text(series.loading ? "Cargando serie…" : "Sin velas para el intervalo y rango seleccionados.")
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .frame(minHeight: 34)
         }
@@ -895,7 +896,7 @@ struct NexusSparklineCard: View {
         ) {
             selectionMarker
             Text(selectionDateText(point.date))
-                .font(.caption.weight(.semibold))
+                .font(.nexusCaption.weight(.semibold))
             Text("O \(priceText(point.open))")
             Text("H \(priceText(point.high))")
             Text("L \(priceText(point.low))")
@@ -905,7 +906,7 @@ struct NexusSparklineCard: View {
             Text("Vol \(volumeText(point.volume))")
             Spacer(minLength: 0)
         }
-        .font(.caption2.monospacedDigit())
+        .font(.nexusCaption.monospacedDigit())
         .foregroundStyle(NexusTheme.muted)
     }
 
@@ -914,7 +915,7 @@ struct NexusSparklineCard: View {
             HStack(spacing: 6) {
                 selectionMarker
                 Text(selectionDateText(point.date))
-                    .font(.caption.weight(.semibold))
+                    .font(.nexusCaption.weight(.semibold))
                 Spacer(minLength: 4)
                 Text("Δ \(formatPct(delta))")
             }
@@ -930,7 +931,7 @@ struct NexusSparklineCard: View {
                 ohlcvMetric("Vol", volumeText(point.volume))
             }
         }
-        .font(.caption2.monospacedDigit())
+        .font(.nexusCaption.monospacedDigit())
         .foregroundStyle(NexusTheme.muted)
     }
 
@@ -957,7 +958,7 @@ struct NexusSparklineCard: View {
                 .frame(width: 6, height: 6)
                 .padding(.top, 4)
             Text(item.title)
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.text)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
@@ -989,7 +990,7 @@ struct NexusSparklineCard: View {
             captionInline("Mín", rows.map(\.low).min().map(priceText) ?? "—")
             captionInline("Δ \(range.label)", formatPct(change))
             Text("\(rows.count) velas · \(interval.label)")
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -1015,7 +1016,7 @@ struct NexusSparklineCard: View {
 
     private var captionMetaLine: some View {
         captionMetaText
-            .font(.caption2)
+            .font(.nexusCaption)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -1086,10 +1087,10 @@ struct NexusSparklineCard: View {
     private func captionInline(_ title: String, _ value: String) -> some View {
         HStack(spacing: 4) {
             Text(LocalizedStringKey(title))
-                .font(.caption2.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.muted)
             Text(value)
-                .font(.caption.monospacedDigit().weight(.semibold))
+                .font(.nexusCaption.monospacedDigit().weight(.semibold))
         }
     }
 
@@ -1099,7 +1100,7 @@ struct NexusSparklineCard: View {
                 .fill(color)
                 .frame(width: 5, height: 5)
             Text(LocalizedStringKey(title))
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
         }
     }
@@ -1552,7 +1553,7 @@ struct NexusCandlePlot: View {
             grid.addLine(to: CGPoint(x: layout.plot.maxX, y: yValue))
             context.draw(
                 Text(String(format: "%.1f", value))
-                    .font(.caption2.monospaced())
+                    .font(.nexusCaption.monospaced())
                     .foregroundColor(NexusTheme.muted),
                 at: CGPoint(x: 2, y: yValue),
                 anchor: .leading
@@ -1648,7 +1649,7 @@ struct NexusCandlePlot: View {
             if flag.items.count > 1 {
                 context.draw(
                     Text("\(flag.items.count)")
-                        .font(.caption2.weight(.bold))
+                        .font(.nexusCaption.weight(.bold))
                         .foregroundColor(.white),
                     at: point,
                     anchor: .center
@@ -1683,7 +1684,7 @@ struct NexusCandlePlot: View {
         if horizontal {
             context.draw(
                 Text(priceLabel(layout.rows[index].close))
-                    .font(.caption2.monospaced())
+                    .font(.nexusCaption.monospaced())
                     .foregroundColor(NexusTheme.text),
                 at: CGPoint(x: 2, y: y),
                 anchor: .leading
@@ -1706,7 +1707,7 @@ struct NexusCandlePlot: View {
         if showPrices {
             for tick in layout.priceTicks {
                 let text = Text(priceLabel(tick.price))
-                    .font(.caption2.monospaced())
+                    .font(.nexusCaption.monospaced())
                     .foregroundColor(NexusTheme.muted)
                 context.draw(text, at: CGPoint(x: 2, y: tick.y), anchor: .leading)
             }
@@ -1722,7 +1723,7 @@ struct NexusCandlePlot: View {
                 : (endpoint ? .dateTime.day().month(.abbreviated).hour().minute() : .dateTime.day().hour().minute())
             format.timeZone = TimeZone(identifier: timezone) ?? .gmt
             let label = Text(row.date, format: format)
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundColor(NexusTheme.muted)
             context.draw(label, at: CGPoint(x: layout.x(for: index), y: layout.size.height - 7),
                          anchor: step == 0 ? .leading : (step == dateCount - 1 ? .trailing : .center))
@@ -1789,7 +1790,7 @@ private struct NexusIndicatorPlot: View {
         for (value, color) in levels {
             context.draw(
                 Text(String(format: "%.0f", value))
-                    .font(.caption2.monospaced())
+                    .font(.nexusCaption.monospaced())
                     .foregroundColor(NexusTheme.muted),
                 at: CGPoint(x: 3, y: y(value)),
                 anchor: .leading
@@ -1832,7 +1833,7 @@ private struct NexusIndicatorPlot: View {
             labelRects.append(labelRect)
             context.draw(
                 Text(divergence.bullish ? "ALC" : "BAJ")
-                    .font(.caption2.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundColor(tone),
                 at: labelPoint,
                 anchor: .center
@@ -1910,7 +1911,7 @@ private struct NexusIndicatorPlot: View {
         context.stroke(zero, with: .color(NexusTheme.border), lineWidth: 0.5)
         context.draw(
             Text("MACD")
-                .font(.caption2.weight(.semibold))
+                .font(.nexusCaption.weight(.semibold))
                 .foregroundColor(NexusTheme.muted),
             at: CGPoint(x: 3, y: 8),
             anchor: .topLeading

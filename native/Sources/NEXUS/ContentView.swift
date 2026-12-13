@@ -112,7 +112,7 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         NexusSkeleton(rows: 4)
                         Text(store.engineStatus)
-                            .font(.caption)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.muted)
                     }
                     .padding(NexusLayout.pagePadding)
@@ -224,7 +224,7 @@ struct ContentView: View {
                 }
             } label: {
                 Label("Más", systemImage: "ellipsis.circle")
-                    .font(.caption.weight(.semibold))
+                    .font(.nexusCaption.weight(.semibold))
                     .foregroundStyle([NavItem.report, .news, .global, .charts, .watchlist, .history].contains(store.selected) ? NexusTheme.accent : NexusTheme.muted)
                     .padding(.horizontal, 8)
                     .frame(minHeight: NexusLayout.toolbarButtonSize)
@@ -291,7 +291,7 @@ struct ContentView: View {
                 }
             } label: {
                 Label("Secciones", systemImage: "ellipsis.circle")
-                    .font(.caption.weight(.semibold))
+                    .font(.nexusCaption.weight(.semibold))
                     .frame(minHeight: NexusLayout.toolbarButtonSize)
             }
             .menuStyle(.borderlessButton)
@@ -312,7 +312,7 @@ struct ContentView: View {
                             Image(systemName: item.symbol)
                             Text(LocalizedStringKey(item.rawValue))
                             Text(item.shortcutHint)
-                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .font(.nexusCaption.monospaced().weight(.semibold))
                                 .foregroundStyle(store.selected == item ? NexusTheme.accent : NexusTheme.muted.opacity(0.75))
                         }
                         HStack(spacing: 5) {
@@ -320,7 +320,7 @@ struct ContentView: View {
                             Text(LocalizedStringKey(item.rawValue))
                         }
                     }
-                    .font(.caption.weight(store.selected == item ? .semibold : .regular))
+                    .font(.nexusCaption.weight(store.selected == item ? .semibold : .regular))
                     .foregroundStyle(store.selected == item ? NexusTheme.text : NexusTheme.muted)
                     .padding(.horizontal, 8)
                     .frame(minHeight: NexusLayout.toolbarButtonSize)

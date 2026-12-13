@@ -86,13 +86,13 @@ struct OverviewView: View {
                 .foregroundStyle(NexusTheme.toneColor(thesis?.tone))
                 .fixedSize(horizontal: false, vertical: true)
             Text(detail)
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             if let count = thesis?.buyCount, let sample = thesis?.sampleSize {
                 let required = thesis?.requiredSampleSize ?? 30
                 Text("Muestra independiente: \(count)/\(required) · \(sample) lecturas de auditoría")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
         }
@@ -114,7 +114,7 @@ struct OverviewView: View {
             )
             if events.isEmpty {
                 Text("No hay FOMC, CPI o NFP en las próximas 72 horas.")
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             } else {
                 ForEach(events) { event in
@@ -125,15 +125,15 @@ struct OverviewView: View {
                             .padding(.top, 5)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(event.title ?? "Evento")
-                                .font(.caption.weight(.semibold))
+                                .font(.nexusCaption.weight(.semibold))
                                 .lineLimit(2)
                             Text(calendarWhen(event))
-                                .font(.caption2)
+                                .font(.nexusCaption)
                                 .foregroundStyle(NexusTheme.muted)
                         }
                         Spacer(minLength: 4)
                         Text(event.impact ?? "")
-                            .font(.caption2.weight(.bold))
+                            .font(.nexusCaption.weight(.bold))
                             .foregroundStyle(event.blocksSignals == true ? NexusTheme.bad : NexusTheme.warn)
                     }
                 }
@@ -175,7 +175,7 @@ struct OverviewView: View {
                         .font(.headline.weight(.bold))
                         .foregroundStyle(vixColor(value))
                     Text("MA5 \(number(market("VIX_MA5"))) · MA20 \(number(market("VIX_MA20")))")
-                        .font(.caption2)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                 }
                 Spacer(minLength: 4)
@@ -183,7 +183,7 @@ struct OverviewView: View {
             }
             vixMeter(value)
             Text(macroInterpretation)
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -219,7 +219,7 @@ struct OverviewView: View {
                 Spacer()
                 Text(">30")
             }
-            .font(.caption2.weight(.semibold))
+            .font(.nexusCaption.weight(.semibold))
             .foregroundStyle(NexusTheme.muted)
         }
     }
@@ -228,7 +228,7 @@ struct OverviewView: View {
         let vs = store.snapshot?.comparison?.vsYesterday ?? store.snapshot?.comparison?.vsPrevious
         return VStack(alignment: .leading, spacing: 10) {
             Text("VS AYER / ANTERIOR")
-                .font(.caption.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.accent)
             if let vs {
                 NexusAdaptiveGrid(minimumWidth: 105, spacing: 8) {
@@ -243,11 +243,11 @@ struct OverviewView: View {
                         .foregroundStyle(NexusTheme.warn)
                 } else {
                     Text("Sin cambio de acción (\(vs.actionTo ?? "—"))")
-                        .font(.caption)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                 }
                 Text("Ref: \(vs.previousCapturedAt ?? "—")")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             } else {
                 Text("Aún no hay historial suficiente para comparar.")
@@ -267,7 +267,7 @@ struct OverviewView: View {
             macroRow("Inflación", market("CPI_YoY_Pct"), suffix: "%")
             macroRow("Curva 10Y–2Y", market("Yield_Curve_Spread"), suffix: " pp")
             Text(ratesInterpretation)
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
         }
         .nexusCard(padding: 10)
@@ -280,12 +280,12 @@ struct OverviewView: View {
             Text(value.map { String(format: "%.2f%@", $0, suffix) } ?? "—")
                 .fontWeight(.semibold)
         }
-        .font(.caption)
+        .font(.nexusCaption)
     }
 
     private func vixBand(_ label: String, _ color: Color) -> some View {
         Text(LocalizedStringKey(label))
-            .font(.caption2.weight(.semibold))
+            .font(.nexusCaption.weight(.semibold))
             .foregroundStyle(color)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 2)
@@ -344,7 +344,7 @@ struct OverviewView: View {
 
     private func metric(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(LocalizedStringKey(title)).font(.caption2).foregroundStyle(NexusTheme.muted)
+            Text(LocalizedStringKey(title)).font(.nexusCaption).foregroundStyle(NexusTheme.muted)
             Text(value).font(.headline.monospacedDigit())
         }
     }
@@ -385,7 +385,7 @@ struct SessionNoticesView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 if primary.kind == .block && remaining > 0 {
-                    Text(countdownLabel).font(.caption.monospacedDigit().weight(.bold))
+                    Text(countdownLabel).font(.nexusCaption.monospacedDigit().weight(.bold))
                 }
                 if store.loading && primary.kind == .stale {
                     ProgressView().controlSize(.small).accessibilityLabel("Actualizando")
@@ -408,13 +408,13 @@ struct SessionNoticesView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach([primary] + secondary) { notice in
                             if notice.kind != primary.kind {
-                                Text(notice.title).font(.caption.weight(.bold))
+                                Text(notice.title).font(.nexusCaption.weight(.bold))
                             }
                             if let detail = notice.detail {
-                                Text(detail).font(.caption).foregroundStyle(NexusTheme.muted)
+                                Text(detail).font(.nexusCaption).foregroundStyle(NexusTheme.muted)
                             }
                             if notice.kind == .block && primary.kind != .block && remaining > 0 {
-                                Text("Tiempo para el evento: \(countdownLabel)").font(.caption.monospacedDigit())
+                                Text("Tiempo para el evento: \(countdownLabel)").font(.nexusCaption.monospacedDigit())
                             }
                         }
                         HStack {

@@ -58,7 +58,7 @@ struct NewsView: View {
                     sentimentSummary
                     Spacer()
                     Text("Datos \(relativeAge(from: store.snapshot?.capturedAtUtc))")
-                        .font(.caption)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                 }
                 NexusResponsiveGrid(wideColumns: 4, mediumColumns: 2) {
@@ -95,7 +95,7 @@ struct NewsView: View {
                     .foregroundStyle(NexusTheme.toneColor(sentiment.dominant))
                     .help("Interpretación agregada de titulares. No sustituye al score ni a la decisión operativa.")
                 Text(sentiment.details ?? "")
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                     .lineLimit(1)
             }
@@ -193,11 +193,11 @@ struct NewsView: View {
                                     .foregroundStyle(NexusTheme.warn)
                             }
                         }
-                        .font(.caption)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                         if selectedItem == nil, let summary = item.summary, !summary.isEmpty {
                             Text(summary)
-                                .font(.caption)
+                                .font(.nexusCaption)
                                 .foregroundStyle(NexusTheme.muted)
                                 .lineLimit(2)
                         }
@@ -224,9 +224,9 @@ struct NewsView: View {
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("NOTICIA").font(.caption2.weight(.bold)).foregroundStyle(NexusTheme.accent)
-                    Text(item.source ?? "Fuente").font(.caption.weight(.bold))
-                    Text(item.title).font(.caption).lineLimit(2)
+                    Text("NOTICIA").font(.nexusCaption.weight(.bold)).foregroundStyle(NexusTheme.accent)
+                    Text(item.source ?? "Fuente").font(.nexusCaption.weight(.bold))
+                    Text(item.title).font(.nexusCaption).lineLimit(2)
                 }
                 Spacer()
                 NexusActionButton(
@@ -257,7 +257,7 @@ struct NewsView: View {
                     }
                     ForEach((item.linkedTopics ?? []).prefix(3), id: \.self) { topic in
                         Text(topic)
-                            .font(.caption2)
+                            .font(.nexusCaption)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
                             .background(NexusTheme.accent.opacity(0.12))
@@ -281,10 +281,10 @@ struct NewsView: View {
     private func labeledBlock(_ title: String, _ text: String, _ tone: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title.uppercased())
-                .font(.caption2.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.accent)
             Text(text)
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(tone)
                 .fixedSize(horizontal: false, vertical: true)
         }

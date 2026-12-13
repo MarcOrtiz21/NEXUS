@@ -48,21 +48,21 @@ struct GlobalView: View {
             ForEach(Array(rankedRegions.enumerated()), id: \.offset) { index, row in
                 HStack(spacing: 10) {
                     Text("\(index + 1)")
-                        .font(.caption.monospacedDigit().weight(.bold))
+                        .font(.nexusCaption.monospacedDigit().weight(.bold))
                         .frame(width: 18)
                     Text(row.title)
-                        .font(.caption.weight(.semibold))
+                        .font(.nexusCaption.weight(.semibold))
                         .frame(minWidth: 110, alignment: .leading)
                     NexusMiniSparkline(points: sparkline(for: regionTicker(row.key)), width: 72, height: 28)
                     NexusScoreBar(value: regionScore(row.asset), showValue: true)
                     Text("1M \(formatPct(row.asset?.momentum1m))")
-                        .font(.caption2.monospacedDigit())
+                        .font(.nexusCaption.monospacedDigit())
                         .frame(width: 90, alignment: .trailing)
                     Text(trend(row.asset))
-                        .font(.caption2)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.toneColor(trend(row.asset)))
-                    Text("Vol \(formatPct(row.asset?.volatility20d))")
-                        .font(.caption2)
+                    Text("Vol \(formatPercentLevel(row.asset?.volatility20d))")
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                         .frame(width: 90, alignment: .trailing)
                 }
@@ -92,7 +92,7 @@ struct GlobalView: View {
             title: title,
             value: price(asset?.price),
             hint: asset?.price == nil ? "Sin dato: actualiza la fuente de mercado" : "\(hint) · 1M \(formatPct(asset?.momentum1m))",
-            tone: (asset?.momentum1m ?? 0) >= 0 ? NexusTheme.good : NexusTheme.bad
+            tone: variationTone(asset?.momentum1m)
         )
     }
 
@@ -102,7 +102,7 @@ struct GlobalView: View {
             title: "USD/EUR",
             value: asset?.price.map { String(format: "%.5f", $0) } ?? "—",
             hint: asset?.price == nil ? "Sin dato: actualiza EUR/USD" : "Fuerza bilateral del dólar · 1M \(formatPct(asset?.momentum1m))",
-            tone: (asset?.momentum1m ?? 0) >= 0 ? NexusTheme.good : NexusTheme.bad
+            tone: variationTone(asset?.momentum1m)
         )
     }
 
@@ -150,11 +150,11 @@ struct GlobalView: View {
             NexusKVRow(label: "Curva 10Y–2Y", value: number("Yield_Curve_Spread", suffix: " pp", decimals: 2))
             if let curveCaption {
                 Text(curveCaption)
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
             Text("Revisa estos factores junto con la tendencia: no constituyen una señal de compra aislada.")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
         }
         .nexusCard()
@@ -181,8 +181,8 @@ struct GlobalView: View {
                 Text(ticker).frame(width: 62, alignment: .leading)
                 NexusMiniSparkline(points: sparkline(for: ticker), width: 72, height: 26)
                 Text(assetPrice(ticker, asset?.price)).frame(width: 78, alignment: .trailing)
-                Text("1M \(formatPct(asset?.momentum1m))").frame(width: 86, alignment: .trailing)
-                Text("Vol \(formatPct(asset?.volatility20d))").frame(width: 86, alignment: .trailing)
+                Text("1M \(formatPct(asset?.momentum1m))").frame(minWidth: 94, alignment: .trailing)
+                Text("Vol \(formatPercentLevel(asset?.volatility20d))").frame(width: 86, alignment: .trailing)
                 Spacer()
                 Text(trend(asset)).foregroundStyle(NexusTheme.toneColor(trend(asset)))
             }
@@ -198,7 +198,7 @@ struct GlobalView: View {
                 }
             }
         }
-        .font(.caption)
+        .font(.nexusCaption)
     }
 
     private func regionCard(title: String, key: String) -> some View {
@@ -211,7 +211,7 @@ struct GlobalView: View {
                                 : (key == "Espana"
                                    ? "Proxy IBEX (EWP) · 1M \(formatPct(asset?.momentum1m))"
                                    : "1M \(formatPct(asset?.momentum1m)) · 3M \(formatPct(asset?.momentum3m))"),
-            tone: (asset?.momentum1m ?? 0) >= 0 ? NexusTheme.good : NexusTheme.bad
+            tone: variationTone(asset?.momentum1m)
         )
     }
 
@@ -232,15 +232,15 @@ struct GlobalView: View {
             )
             if let chinaCaption = chinaDisplay.caption {
                 Text(chinaCaption)
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(chinaDisplay.isAlert ? NexusTheme.warn : NexusTheme.muted)
             }
             if let asOf = quality?.observations?["M2_Change_Pct"] {
                 Text("Observación FRED \(asOf). No es la hora de captura de NEXUS.")
-                    .font(.caption2).foregroundStyle(NexusTheme.muted)
+                    .font(.nexusCaption).foregroundStyle(NexusTheme.muted)
             } else if chinaDisplay.caption == nil {
                 Text("La liquidez es un contexto macro, no una orden aislada.")
-                    .font(.caption2).foregroundStyle(NexusTheme.muted)
+                    .font(.nexusCaption).foregroundStyle(NexusTheme.muted)
             }
         }
         .nexusCard()
@@ -264,7 +264,7 @@ struct GlobalView: View {
             )
             if let peCaption {
                 Text(peCaption.text)
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(peCaption.isStale ? NexusTheme.warn : NexusTheme.muted)
             }
             NexusKVRow(label: "Percentil", value: number("PE_Forward_Percentile", suffix: "%", decimals: 0))
@@ -280,7 +280,7 @@ struct GlobalView: View {
             Text(number("Correlation_Proxy", decimals: 2))
                 .font(.title2.monospacedDigit().weight(.bold))
             Text("Correlación sectorial: alta implica menor diversificación efectiva.")
-                .font(.caption).foregroundStyle(NexusTheme.muted)
+                .font(.nexusCaption).foregroundStyle(NexusTheme.muted)
             NexusKVRow(label: "VIX vs MA20", value: vixVsMA20)
         }
         .nexusCard()
@@ -304,7 +304,7 @@ struct GlobalView: View {
             Text(anomalies.first?.title ?? "Sin lecturas extremas detectadas.")
                 .font(.subheadline.weight(.semibold))
             Text("Avisos descriptivos; confirmar antes de actuar.")
-                .font(.caption2).foregroundStyle(NexusTheme.muted)
+                .font(.nexusCaption).foregroundStyle(NexusTheme.muted)
         }
         .nexusCard()
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -410,7 +410,7 @@ struct ReportView: View {
                         .font(.title3.weight(.bold))
                         .foregroundStyle(NexusTheme.toneColor(store.snapshot?.decision?.operationalAction))
                     Text(store.snapshot?.decision?.rationale ?? "Actualiza para generar una lectura razonada.")
-                        .font(.caption)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -422,7 +422,7 @@ struct ReportView: View {
                     NexusKVRow(label: "Bloqueo", value: store.snapshot?.calendar?.shouldBlock == true ? "Activo" : "Libre")
                     NexusKVRow(label: "Noticias", value: PresentationPolicy.statusLabel(store.snapshot?.news?.sentiment?.dominant, fallback: "Sin datos"))
                     Text("Un bloqueo o VIX elevado anula entradas aunque el score técnico sea alto.")
-                        .font(.caption2)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                 }
                 .nexusCard()
@@ -437,7 +437,7 @@ struct ReportView: View {
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
                 Text("Datos \(relativeAge(from: store.snapshot?.capturedAtUtc))")
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
             .nexusCard()
@@ -455,7 +455,7 @@ struct ReportView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(alert.title).font(.subheadline.weight(.semibold))
                                 if let detail = alert.detail, !detail.isEmpty {
-                                    Text(detail).font(.caption).foregroundStyle(NexusTheme.muted)
+                                    Text(detail).font(.nexusCaption).foregroundStyle(NexusTheme.muted)
                                 }
                                 HStack {
                                     Text(PresentationPolicy.statusLabel(alert.source, fallback: "Evaluación"))
@@ -463,7 +463,7 @@ struct ReportView: View {
                                         Text(date, format: .dateTime.day().month().hour().minute())
                                     }
                                 }
-                                .font(.caption).foregroundStyle(NexusTheme.muted)
+                                .font(.nexusCaption).foregroundStyle(NexusTheme.muted)
                             }
                             Spacer()
                         }
@@ -542,7 +542,7 @@ struct ReportView: View {
             NexusSectionHeader(title: "CAMBIOS DESDE LA LECTURA ANTERIOR")
             if let changes = store.snapshot?.changeAttribution?.topAssetMovers, !changes.isEmpty {
                 ForEach(changes.prefix(5), id: \.ticker) { item in
-                    NexusKVRow(label: item.label ?? item.ticker ?? "Activo", value: "score \(formatDelta(item.scoreDelta))", tone: (item.scoreDelta ?? 0) >= 0 ? NexusTheme.good : NexusTheme.bad)
+                    NexusKVRow(label: item.label ?? item.ticker ?? "Activo", value: "score \(formatDelta(item.scoreDelta))", tone: variationTone(item.scoreDelta))
                 }
             } else {
                 Text("Aún no hay una comparación anterior persistida.").foregroundStyle(NexusTheme.muted)
@@ -557,18 +557,18 @@ struct ReportView: View {
             NexusSectionHeader(title: "FACTORES DEL SCORE", detail: "mismos que en Resumen")
             if drivers.isEmpty {
                 Text("Los factores aparecerán junto a «Qué hacer ahora» en Resumen.")
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             } else {
                 ForEach(drivers.prefix(6)) { item in
                     HStack(alignment: .top) {
-                        Text(item.factor ?? "Factor").font(.caption.weight(.semibold)).frame(width: 110, alignment: .leading)
-                        Text(item.detail ?? "—").font(.caption).foregroundStyle(NexusTheme.muted)
+                        Text(item.factor ?? "Factor").font(.nexusCaption.weight(.semibold)).frame(width: 110, alignment: .leading)
+                        Text(item.detail ?? "—").font(.nexusCaption).foregroundStyle(NexusTheme.muted)
                     }
                 }
             }
             Text("Son las reglas que movieron el score. La calidad baja si el dato está caducado o incompleto.")
-                .font(.caption2).foregroundStyle(NexusTheme.muted)
+                .font(.nexusCaption).foregroundStyle(NexusTheme.muted)
         }
         .nexusCard()
     }
@@ -599,12 +599,12 @@ struct ReportOverviewContent: View {
                     .foregroundStyle(NexusTheme.toneColor(sentiment?.dominant))
                 Spacer()
                 Text("\(news?.count ?? 0) titulares")
-                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .font(.nexusCaption.monospacedDigit().weight(.semibold))
                     .foregroundStyle(NexusTheme.muted)
             }
             if let details = sentiment?.details, !details.isEmpty {
                 Text(details)
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                     .lineLimit(2)
             }
@@ -614,10 +614,10 @@ struct ReportOverviewContent: View {
                         .fill(NexusTheme.toneColor(narrative.dominantTone))
                         .frame(width: 6, height: 6)
                     Text(narrative.topic ?? "Tema")
-                        .font(.caption2.weight(.semibold))
+                        .font(.nexusCaption.weight(.semibold))
                     Spacer()
                     Text("\(narrative.headlineCount ?? 0)")
-                        .font(.caption2.monospacedDigit())
+                        .font(.nexusCaption.monospacedDigit())
                         .foregroundStyle(NexusTheme.muted)
                 }
             }
@@ -638,7 +638,7 @@ struct ReportOverviewContent: View {
                 .font(.headline.weight(.bold))
                 .foregroundStyle(NexusTheme.toneColor(store.snapshot?.freshness?.tone))
             Text(store.snapshot?.freshness?.headline ?? store.engineStatus)
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .lineLimit(2)
         }
@@ -663,10 +663,10 @@ struct ReportOverviewContent: View {
                     digestMetric("VIX", digest?.vix?.delta)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Acción")
-                            .font(.caption2)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.muted)
                         Text(digest?.action?.label ?? digest?.action?.to ?? "Sin cambio")
-                            .font(.caption.weight(.semibold))
+                            .font(.nexusCaption.weight(.semibold))
                             .foregroundStyle(digest?.action?.changed == true ? NexusTheme.warn : NexusTheme.text)
                             .lineLimit(1)
                     }
@@ -674,21 +674,21 @@ struct ReportOverviewContent: View {
                 if let crossing = digest?.rotationCrossings?.first {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.triangle.swap")
-                            .font(.caption2)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.accent)
                         Text(crossing.theme ?? crossing.ticker ?? "Tema")
-                            .font(.caption.weight(.semibold))
+                            .font(.nexusCaption.weight(.semibold))
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         Text("\(crossing.fromLabel ?? "—") → \(crossing.toLabel ?? "—")")
-                            .font(.caption2)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.muted)
                             .lineLimit(1)
                     }
                 }
             } else {
                 Text(digest?.summary ?? "Se completará tras disponer de una evaluación anterior.")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                     .lineLimit(2)
             }
@@ -700,10 +700,10 @@ struct ReportOverviewContent: View {
     private func digestMetric(_ label: String, _ delta: Double?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(LocalizedStringKey(label))
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
-            Text(delta.map { String(format: "%+.1f", $0) } ?? "—")
-                .font(.caption.monospacedDigit().weight(.bold))
+            Text(delta.map { formatVariation($0, digits: 1) } ?? "—")
+                .font(.nexusCaption.monospacedDigit().weight(.bold))
                 .foregroundStyle((delta ?? 0) > 0 ? NexusTheme.good : (delta ?? 0) < 0 ? NexusTheme.bad : NexusTheme.text)
         }
     }
@@ -715,7 +715,7 @@ struct ReportOverviewContent: View {
             NexusKVRow(label: "Bloqueo", value: store.snapshot?.calendar?.shouldBlock == true ? "Activo" : "Libre")
             NexusKVRow(label: "Noticias", value: PresentationPolicy.statusLabel(store.snapshot?.news?.sentiment?.dominant, fallback: "Sin datos"))
             Text("El bloqueo y el VIX prevalecen sobre la fuerza técnica.")
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
         }
         .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
@@ -730,12 +730,12 @@ struct ReportOverviewContent: View {
                 NexusKVRow(
                     label: item.label ?? item.ticker ?? "Activo",
                     value: "score \(formatDelta(item.scoreDelta))",
-                    tone: (item.scoreDelta ?? 0) >= 0 ? NexusTheme.good : NexusTheme.bad
+                    tone: variationTone(item.scoreDelta)
                 )
             }
             if changes.isEmpty {
                 Text("Aún no hay comparación anterior persistida.")
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
         }
@@ -750,7 +750,7 @@ struct ReportOverviewContent: View {
                 .font(.subheadline.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
             Text("Datos \(relativeAge(from: store.snapshot?.capturedAtUtc))")
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
         }
         .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)

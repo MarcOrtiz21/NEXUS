@@ -59,7 +59,7 @@ struct GoldFactorTable: View {
                 VStack(alignment: .leading, spacing: 12) {
                     controls
                     Text("\(rows.count) indicadores · el impacto pertenece a la familia y se repite como contexto; las filas no se suman.")
-                        .font(.caption)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                     if rows.isEmpty {
                         NexusEmptyState(title: "Sin indicadores coincidentes", detail: "Cambia la búsqueda o el filtro de calidad.", symbol: "line.3.horizontal.decrease.circle")
@@ -95,7 +95,7 @@ struct GoldFactorTable: View {
                 }
             }
         }
-        .font(.caption)
+        .font(.nexusCaption)
     }
 
     private var search: some View {
@@ -150,7 +150,7 @@ struct GoldFactorTable: View {
                 Divider().gridCellColumns(7)
             }
         }
-        .font(.caption)
+        .font(.nexusCaption)
     }
 
     private func columnWidth(_ index: Int) -> CGFloat {
@@ -178,7 +178,7 @@ struct GoldFactorTable: View {
                 Text("Familia 1M / 3M: \(impact(row.group))").monospacedDigit()
             }
         }
-        .font(.caption)
+        .font(.nexusCaption)
         .padding(10)
         .background(NexusTheme.cardInner, in: RoundedRectangle(cornerRadius: 9))
         .accessibilityElement(children: .combine)
@@ -196,8 +196,8 @@ struct GoldFactorTable: View {
 
     private func impact(_ group: GoldFactorGroup) -> String {
         guard group.scoreEnabled == true else { return "Contexto" }
-        let short = group.shortContribution.map { String(format: "%+.1f", $0) } ?? "—"
-        let medium = group.mediumContribution.map { String(format: "%+.1f", $0) } ?? "—"
+        let short = group.shortContribution.map { formatVariation($0, digits: 1) } ?? "—"
+        let medium = group.mediumContribution.map { formatVariation($0, digits: 1) } ?? "—"
         return "\(short) / \(medium)"
     }
 
@@ -260,7 +260,7 @@ struct GoldRevisionCard: View {
                         .background(NexusTheme.cardInner, in: RoundedRectangle(cornerRadius: 9))
                     }
                 }
-                .font(.caption)
+                .font(.nexusCaption)
                 .padding(.top, 12)
             } label: {
                 NexusSectionHeader(title: "REVISIONES MACRO", detail: "primera publicación y dato conocido")
@@ -274,7 +274,7 @@ struct GoldRevisionCard: View {
         HStack(spacing: 12) {
             Text("Inicial \(number(row.initialValue))")
             Text("Conocido \(number(row.knownValue))")
-            Text("Δ \(row.delta.map { String(format: "%+.3f", $0) } ?? "—")")
+            Text("Δ \(row.delta.map { formatVariation($0, digits: 3) } ?? "—")")
         }
         .monospacedDigit()
     }
@@ -293,10 +293,10 @@ struct GoldBacktestComparisonDetails: View {
         VStack(alignment: .leading, spacing: 8) {
             if let overlap = result?.overlap {
                 Text("\(overlap.nonOverlappingCount ?? 0) cortes sin solapamiento · hasta \(overlap.maxConcurrentWindows ?? 1) ventanas simultáneas")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                 Text("Estabilidad: \(result?.stability?.winningFolds ?? 0) / \(result?.stability?.folds ?? 0) ventanas mejoran las cuatro referencias")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
             if result?.baselineConstant != nil {
@@ -333,7 +333,7 @@ struct GoldBacktestComparisonDetails: View {
                     }
                     .padding(.top, 8)
                 }
-                .font(.caption)
+                .font(.nexusCaption)
             }
         }
     }
@@ -361,7 +361,7 @@ struct GoldBacktestComparisonDetails: View {
                 label: title,
                 value: item?.passesBaselines == true ? "SUPERA REFERENCIAS" : "NO CONCLUYENTE"
             )
-            Text("Brier \(number(item?.brierScore)) · Δ vs NEXUS \(number(item?.deltaBrierVsModel)) · precisión equilibrada \(item?.balancedAccuracy.map { String(format: "%.1f%%", $0 * 100) } ?? "—") · n \(item?.sampleSize.map(String.init) ?? "—")")
+            Text("Brier \(number(item?.brierScore)) · Δ vs NEXUS \(formatVariation(item?.deltaBrierVsModel, digits: 3)) · precisión equilibrada \(item?.balancedAccuracy.map { String(format: "%.1f%%", $0 * 100) } ?? "—") · n \(item?.sampleSize.map(String.init) ?? "—")")
                 .monospacedDigit()
             if let lower = interval?.lower, let upper = interval?.upper {
                 Text("Δ vs frecuencia histórica · IC95% [\(number(lower)), \(number(upper))]")

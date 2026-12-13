@@ -55,12 +55,12 @@ struct RotationView: View {
             if let withdrawn = rotation?.withdrawnCompanies, !withdrawn.isEmpty {
                 ForEach(withdrawn.keys.sorted(), id: \.self) { ticker in
                     Text("Fuera de cobertura por retirada: \(ticker) · \(withdrawn[ticker] ?? "")")
-                        .font(.caption)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                 }
             }
             Text("Pulsa un tema para ver empresas, gráfico y noticias. Un titular (p. ej. Moderna) no compra el sector por sí solo.")
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
         }
         .nexusCard()
@@ -79,7 +79,7 @@ struct RotationView: View {
             NexusSectionHeader(title: title, detail: "\(themes.count)", help: help)
             if themes.isEmpty {
                 Text(empty)
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                     .padding(.vertical, 8)
             } else {
@@ -89,7 +89,7 @@ struct RotationView: View {
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: symbol)
-                                .font(.caption2.weight(.bold))
+                                .font(.nexusCaption.weight(.bold))
                                 .foregroundStyle(tone)
                                 .frame(width: 14)
                             VStack(alignment: .leading, spacing: 1) {
@@ -98,15 +98,15 @@ struct RotationView: View {
                                     .foregroundStyle(isSelected(theme) ? NexusTheme.accent : NexusTheme.text)
                                     .lineLimit(1)
                                 Text("\(theme.ticker ?? "") · \(theme.group ?? "")")
-                                    .font(.caption2)
+                                    .font(.nexusCaption)
                                     .foregroundStyle(NexusTheme.muted)
                             }
                             Spacer(minLength: 4)
                             NexusMiniSparkline(points: sparkline(for: theme.ticker), width: 56, height: 22)
                             Text(formatPct(theme.relative1mVsSpy))
-                                .font(.caption.monospacedDigit().weight(.semibold))
+                                .font(.nexusCaption.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(relativeColor(theme.relative1mVsSpy))
-                                .frame(width: 64, alignment: .trailing)
+                                .frame(minWidth: 70, alignment: .trailing)
                         }
                         .contentShape(Rectangle())
                     }
@@ -120,14 +120,14 @@ struct RotationView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Titular ligado a \(headline.theme.theme ?? headline.theme.ticker ?? "el tema")")
-                            .font(.caption2.weight(.semibold))
+                            .font(.nexusCaption.weight(.semibold))
                             .foregroundStyle(NexusTheme.accent)
                         Text(headline.item.title)
-                            .font(.caption)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.text)
                             .lineLimit(2)
                         Text("Coincidencia contextual, no causalidad. Pulsa para el detalle.")
-                            .font(.caption2)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.muted)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -154,7 +154,7 @@ struct RotationView: View {
                 .onSubmit { jumpFromSearch() }
             if filteredThemes.isEmpty {
                 Text(search.isEmpty ? "Sin temas en este filtro." : "Ningún tema coincide.")
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                     .padding(.vertical, 10)
             } else {
@@ -195,7 +195,7 @@ struct RotationView: View {
     private func pill(_ label: String, selected: Bool, tone: Color = NexusTheme.accent, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(LocalizedStringKey(label))
-                .font(.caption2.weight(.semibold))
+                .font(.nexusCaption.weight(.semibold))
                 .foregroundStyle(selected ? tone : NexusTheme.muted)
                 .padding(.horizontal, 10)
                 .frame(minHeight: NexusLayout.toolbarButtonSize)
@@ -221,22 +221,22 @@ struct RotationView: View {
                         .foregroundStyle(isSelected(theme) ? NexusTheme.accent : NexusTheme.text)
                         .lineLimit(1)
                     Text("\(theme.group ?? "") · \(theme.ticker ?? "")")
-                        .font(.caption2)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                 }
                 .frame(minWidth: 120, alignment: .leading)
                 NexusMiniSparkline(points: sparkline(for: theme.ticker), width: 64, height: 22)
                 Spacer(minLength: 4)
                 Text(formatPct(theme.momentum1m))
-                    .font(.caption.monospacedDigit())
+                    .font(.nexusCaption.monospacedDigit())
                     .foregroundStyle(relativeColor(theme.momentum1m))
-                    .frame(width: 62, alignment: .trailing)
+                    .frame(minWidth: 70, alignment: .trailing)
                 Text(formatPct(theme.relative1mVsSpy))
-                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .font(.nexusCaption.monospacedDigit().weight(.semibold))
                     .foregroundStyle(relativeColor(theme.relative1mVsSpy))
-                    .frame(width: 64, alignment: .trailing)
+                    .frame(minWidth: 70, alignment: .trailing)
                 Image(systemName: "chevron.right")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
             .padding(.vertical, 5)
@@ -266,11 +266,11 @@ struct RotationView: View {
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right")
-                        .font(.caption2)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                 }
                 Text("\(theme.group ?? "") · \(theme.ticker ?? "")")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                     .lineLimit(1)
                 HStack(alignment: .center, spacing: 10) {
@@ -299,10 +299,10 @@ struct RotationView: View {
     private func tileMetric(_ label: String, _ value: Double?) -> some View {
         VStack(alignment: .trailing, spacing: 2) {
             Text(LocalizedStringKey(label))
-                .font(.caption2.weight(.semibold))
+                .font(.nexusCaption.weight(.semibold))
                 .foregroundStyle(NexusTheme.muted)
             Text(formatPct(value))
-                .font(.caption2.monospacedDigit().weight(.bold))
+                .font(.nexusCaption.monospacedDigit().weight(.bold))
                 .foregroundStyle(relativeColor(value))
         }
     }
@@ -467,7 +467,7 @@ struct RotationView: View {
 
     private func contextChip(_ text: String, _ tone: Color) -> some View {
         Text(text)
-            .font(.caption2.weight(.semibold))
+            .font(.nexusCaption.weight(.semibold))
             .foregroundStyle(tone)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)

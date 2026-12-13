@@ -149,7 +149,7 @@ struct ChartsView: View {
                 )
                 Spacer(minLength: 8)
                 Text(interval.label + " · " + range.label)
-                    .font(.caption2.monospacedDigit())
+                    .font(.nexusCaption.monospacedDigit())
                     .foregroundStyle(NexusTheme.muted)
             }
 
@@ -169,11 +169,11 @@ struct ChartsView: View {
 
             if let inputError {
                 Label(inputError, systemImage: "exclamationmark.triangle")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.warn)
             } else if let state = snapshot?.rotation?.state {
                 Text(state)
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                     .lineLimit(2)
             }
@@ -185,7 +185,7 @@ struct ChartsView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) {
                 Text("EXPLORAR")
-                    .font(.caption2.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(NexusTheme.muted)
 
                 Menu {
@@ -262,7 +262,7 @@ struct ChartsView: View {
                 }
 
                 Text("En foco: \(panelTitle(heroTicker))")
-                    .font(.caption2.weight(.semibold))
+                    .font(.nexusCaption.weight(.semibold))
                     .foregroundStyle(NexusTheme.accent)
                     .padding(.leading, 4)
             }
@@ -294,7 +294,7 @@ struct ChartsView: View {
 
     private var panelConfigurationLabel: some View {
         Text("PANELES")
-            .font(.caption2.weight(.bold))
+            .font(.nexusCaption.weight(.bold))
             .foregroundStyle(NexusTheme.muted)
     }
 
@@ -370,10 +370,10 @@ struct ChartsView: View {
                     .fontWeight(.bold)
                     .foregroundStyle(slot == .focus ? NexusTheme.accent : NexusTheme.text)
                 Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(NexusTheme.muted)
             }
-            .font(.caption2)
+            .font(.nexusCaption)
             .padding(.horizontal, 8)
             .frame(minHeight: 26)
             .background(NexusTheme.cardInner, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -413,7 +413,7 @@ struct ChartsView: View {
 
     private func catalogLabel(_ title: String, symbol: String) -> some View {
         Label(title, systemImage: symbol)
-            .font(.caption2.weight(.semibold))
+            .font(.nexusCaption.weight(.semibold))
             .foregroundStyle(NexusTheme.text)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
@@ -440,7 +440,7 @@ struct ChartsView: View {
         HStack(spacing: 8) {
             HStack(spacing: 6) {
                 Text("Velas")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                 Picker("Intervalo global", selection: intervalBinding) {
                     ForEach(NexusChartInterval.allCases) { item in
@@ -506,7 +506,7 @@ struct ChartsView: View {
                                 applySearch()
                             }
                             .buttonStyle(.plain)
-                            .font(.caption2.weight(.semibold))
+                            .font(.nexusCaption.weight(.semibold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(NexusTheme.cardInner, in: Capsule(style: .continuous))
@@ -536,11 +536,11 @@ struct ChartsView: View {
         } label: {
             HStack(spacing: 6) {
                 Text(ticker)
-                    .font(.caption2.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                 Text(quote.price)
-                    .font(.caption2.monospacedDigit())
+                    .font(.nexusCaption.monospacedDigit())
                 Text(quote.change)
-                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .font(.nexusCaption.monospacedDigit().weight(.semibold))
                     .foregroundStyle(quote.tone)
             }
             .padding(.horizontal, 8)
@@ -645,7 +645,7 @@ struct ChartsView: View {
                 Spacer(minLength: 8)
                 if let summary = snapshot?.rotation?.summary {
                     Text(summary)
-                        .font(.caption2)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                         .lineLimit(2)
                         .frame(maxWidth: 420, alignment: .trailing)
@@ -670,7 +670,7 @@ struct ChartsView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             chartPanel(entry.ticker, title: entry.title, minHeight: 132)
                             Text(entry.subtitle)
-                                .font(.caption2)
+                                .font(.nexusCaption)
                                 .foregroundStyle(NexusTheme.muted)
                                 .padding(.horizontal, 4)
                         }

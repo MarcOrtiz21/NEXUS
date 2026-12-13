@@ -441,13 +441,15 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Verificado (#34).** Tiempo transcurrido de SwiftUI, etapa local y eventos reales del proceso hijo. Para motores reutilizados, «Consultar fase» lee `building` y `phase` de la versión bajo demanda, sin sondeos. Se distinguen intento y captura exportada. Pruebas Swift de mensajes, reintentos por identificador sin duplicar POST y errores sin datos privados; captura sintética a 820 pt. 434 pruebas Python.
 
-### [ ] 35. Texto muy pequeño y significado solo por color · `CÓDIGO`
+### [x] 35. Texto muy pequeño y significado solo por color · `CÓDIGO`
 
 **Qué pasa.** `caption2` (≈10 pt) se usa más de 160 veces para texto explicativo, y hay rótulos de 8 pt (`ContentView.swift` ~L279, `NexusCharts.swift` ~L217). Variaciones en verde y rojo sin signo ni flecha. Sin adaptación al tamaño de texto del sistema.
 
 **Cómo hacerlo.** Mínimo 11 pt para cualquier texto que explique algo; 10 pt solo para rótulos decorativos. Signo y flecha junto al color en todas las variaciones (un único formateador). Medir el contraste de `muted` sobre `card` y subirlo si no llega a 4,5:1. Etiquetas de accesibilidad en botones de solo icono.
 
 **Hecho cuando.** Sin fuentes < 10 pt en el código; capturas antes y después de Resumen e Historial.
+
+**Verificado (#35).** Tamaño explicativo ≥ 11 pt adaptado al preferido del sistema, etiqueta del menú gráfico y formato común con signo y flecha (no en niveles). `muted` sobre `card`: 7,06:1. Comparativa de Resumen e Historial con datos sintéticos, 820/1280/1800 pt, pruebas de formato/contraste, Swift y release. No se ha verificado VoiceOver manualmente.
 
 ### [ ] 36. El inglés está a medias · decisión
 

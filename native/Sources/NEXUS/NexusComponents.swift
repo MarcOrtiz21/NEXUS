@@ -244,17 +244,17 @@ struct NexusSectionHeader: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(LocalizedStringKey(title))
-                .font(.caption.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.accent)
                 .textCase(.uppercase)
             if let detail {
                 Text(LocalizedStringKey(detail))
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
             if let help {
                 Image(systemName: "questionmark.circle")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                     .help(help)
                     .accessibilityLabel(help)
@@ -276,7 +276,7 @@ struct NexusKVRow: View {
                 Text(LocalizedStringKey(label))
                 if let help {
                     Image(systemName: "questionmark.circle")
-                        .font(.caption2)
+                        .font(.nexusCaption)
                         .help(help)
                 }
             }
@@ -290,7 +290,7 @@ struct NexusKVRow: View {
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.caption)
+        .font(.nexusCaption)
     }
 }
 
@@ -308,7 +308,7 @@ struct NexusSummaryMetricCard: View {
                 .font(.title2.monospacedDigit().weight(.bold))
                 .foregroundStyle(tone)
             Text(hint)
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .lineLimit(2)
         }
@@ -344,7 +344,7 @@ struct NexusStanceCard: View {
             LazyVGrid(columns: stanceColumns(count: 2 + (confidence == nil ? 0 : 1) + (score == nil ? 0 : 1), minimum: 140), alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("ACCIÓN")
-                        .font(.caption2.weight(.bold))
+                        .font(.nexusCaption.weight(.bold))
                         .foregroundStyle(NexusTheme.muted)
                     Text(stance)
                         .font(.system(size: 28, weight: .bold, design: .rounded))
@@ -353,7 +353,7 @@ struct NexusStanceCard: View {
                 if let confidence {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("CALIDAD DE DATOS")
-                            .font(.caption2.weight(.bold))
+                            .font(.nexusCaption.weight(.bold))
                             .foregroundStyle(NexusTheme.muted)
                         Text(confidence)
                             .font(.title3.weight(.bold))
@@ -364,7 +364,7 @@ struct NexusStanceCard: View {
                 if let score {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("SCORE")
-                            .font(.caption2.weight(.bold))
+                            .font(.nexusCaption.weight(.bold))
                             .foregroundStyle(NexusTheme.muted)
                         Text("\(score)/100")
                             .font(.title3.monospacedDigit().weight(.bold))
@@ -374,7 +374,7 @@ struct NexusStanceCard: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(buyLabel.uppercased())
-                        .font(.caption2.weight(.bold))
+                        .font(.nexusCaption.weight(.bold))
                         .foregroundStyle(NexusTheme.muted)
                     Text(buy)
                         .font(.title3.weight(.bold))
@@ -383,14 +383,14 @@ struct NexusStanceCard: View {
             }
             if let confidenceNote, !confidenceNote.isEmpty {
                 Text(confidenceNote)
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !scoreDrivers.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("POR QUÉ ESTE SCORE")
-                        .font(.caption2.weight(.bold))
+                        .font(.nexusCaption.weight(.bold))
                         .foregroundStyle(NexusTheme.muted)
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .top, spacing: 8) {
@@ -415,10 +415,10 @@ struct NexusStanceCard: View {
                     ForEach(context) { item in
                         VStack(alignment: .leading, spacing: 2) {
                             Text((item.label ?? "").uppercased())
-                                .font(.caption2.weight(.bold))
+                                .font(.nexusCaption.weight(.bold))
                                 .foregroundStyle(NexusTheme.muted)
                             Text(item.value ?? "—")
-                                .font(.caption.weight(.semibold))
+                                .font(.nexusCaption.weight(.semibold))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -455,11 +455,11 @@ struct NexusStanceCard: View {
                     .fill(NexusTheme.accent)
                     .frame(width: 6, height: 6)
                 Text(driver.factor ?? "Factor")
-                    .font(.caption2.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .lineLimit(1)
             }
             Text(driver.detail ?? "—")
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .lineLimit(3)
         }
@@ -483,7 +483,7 @@ struct NexusStanceCard: View {
                     }
                 }
             }
-            .font(.caption.weight(.bold))
+            .font(.nexusCaption.weight(.bold))
             .foregroundStyle(NexusTheme.muted)
             ForEach(legs) { leg in
                 if PresentationPolicy.tabulatesPlan(width: contentWidth, kind: leg.kind) {
@@ -492,16 +492,16 @@ struct NexusStanceCard: View {
                         NexusMiniSparkline(points: sparkline(for: leg), width: 110, height: 26)
                             .frame(width: 110)
                         Text(technicalLabel(for: leg))
-                            .font(.caption.monospacedDigit().weight(.bold))
+                            .font(.nexusCaption.monospacedDigit().weight(.bold))
                             .foregroundStyle(technicalColor(for: leg))
                             .frame(width: 86, alignment: .trailing)
                         Text(leg.now ?? "—")
-                            .font(.caption.weight(.bold))
+                            .font(.nexusCaption.weight(.bold))
                             .foregroundStyle(NexusTheme.toneColor(leg.now))
                             .frame(width: 104, alignment: .trailing)
                         if showsConditionalAllocation {
                             Text(openColumn(leg))
-                                .font(.caption.weight(.semibold))
+                                .font(.nexusCaption.weight(.semibold))
                                 .multilineTextAlignment(.trailing)
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                         }
@@ -512,11 +512,11 @@ struct NexusStanceCard: View {
                         Divider().opacity(0.35)
                         assetDescription(leg)
                         Text("Técnica: \(technicalLabel(for: leg))  ·  Ahora: \(leg.now ?? "—")")
-                            .font(.caption.weight(.semibold))
+                            .font(.nexusCaption.weight(.semibold))
                             .foregroundStyle(NexusTheme.toneColor(leg.now))
                         if showsConditionalAllocation {
                             Text("Si se abre: \(openColumn(leg))")
-                                .font(.caption.weight(.semibold))
+                                .font(.nexusCaption.weight(.semibold))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -525,7 +525,7 @@ struct NexusStanceCard: View {
             }
             if let weightCaption, !weightCaption.isEmpty {
                 Text(weightCaption)
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -535,9 +535,9 @@ struct NexusStanceCard: View {
     private func assetDescription(_ leg: SessionPlanLeg) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(leg.label ?? leg.ticker ?? "Activo")
-                .font(.caption.weight(.semibold))
+                .font(.nexusCaption.weight(.semibold))
             if let note = leg.weightNote, !note.isEmpty {
-                Text(note).font(.caption).foregroundStyle(NexusTheme.muted)
+                Text(note).font(.nexusCaption).foregroundStyle(NexusTheme.muted)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -582,10 +582,10 @@ struct NexusStanceCard: View {
     private func stanceColumn(_ title: String, _ symbol: String, _ tone: Color, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(title, systemImage: symbol)
-                .font(.caption.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(tone)
             Text(text)
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -612,7 +612,7 @@ struct NexusGuidanceCard: View {
     private func guidance(_ title: String, _ symbol: String, _ tone: Color, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(title, systemImage: symbol)
-                .font(.caption.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(tone)
             Text(text)
                 .font(.subheadline)
@@ -639,7 +639,7 @@ struct NexusNoticeCard: View {
                 Text(LocalizedStringKey(title))
                     .font(.subheadline.weight(.bold))
                 Text(LocalizedStringKey(detail))
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -670,7 +670,7 @@ struct NexusEmptyState: View {
                 .foregroundStyle(NexusTheme.muted)
             Text(LocalizedStringKey(title)).font(.headline)
             Text(LocalizedStringKey(detail))
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .multilineTextAlignment(.center)
         }
@@ -690,7 +690,7 @@ struct NexusScoreBar: View {
                 .tint(tone)
             if showValue {
                 Text(value.map { String(format: "%.0f", $0) } ?? "—")
-                    .font(.caption.monospacedDigit().weight(.bold))
+                    .font(.nexusCaption.monospacedDigit().weight(.bold))
                     .foregroundStyle(tone)
                     .frame(width: 28, alignment: .trailing)
             }
@@ -788,7 +788,7 @@ struct FlowChips: View {
         ) {
             ForEach(items, id: \.self) { item in
                 Text(item)
-                    .font(.caption2.weight(.semibold))
+                    .font(.nexusCaption.weight(.semibold))
                     .foregroundStyle(NexusTheme.text)
                     .lineLimit(1)
                     .padding(.horizontal, 8)
@@ -819,14 +819,14 @@ struct NexusCompanyRow: View {
                         .foregroundStyle(NexusTheme.text)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(company.listingLabel)
-                        .font(.caption2.monospaced())
+                        .font(.nexusCaption.monospaced())
                         .foregroundStyle(NexusTheme.muted)
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 3) {
                     if let score = company.score {
                         Text("\(score)")
-                            .font(.caption.monospacedDigit().weight(.bold))
+                            .font(.nexusCaption.monospacedDigit().weight(.bold))
                             .foregroundStyle(scoreTone(score))
                     }
                     ToneBadge(
@@ -842,7 +842,7 @@ struct NexusCompanyRow: View {
 
             if compact {
                 Text("1M \(formatPct(company.momentum1m)) · vs SPY \(formatPct(company.relative1mVsSpy))")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             } else {
                 HStack(spacing: 0) {
@@ -851,7 +851,7 @@ struct NexusCompanyRow: View {
                     metricCell("3M", formatPct(company.momentum3m))
                     metricCell("vs SPY", formatPct(company.relative1mVsSpy))
                     metricCell("Tendencia", company.trend ?? "—")
-                    metricCell("Vol 20d", formatPct(company.volatility20d))
+                    metricCell("Vol 20d", formatPercentLevel(company.volatility20d))
                 }
             }
         }
@@ -875,10 +875,10 @@ struct NexusCompanyRow: View {
     private func metricCell(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(LocalizedStringKey(label))
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
             Text(value)
-                .font(.caption2.monospacedDigit().weight(.semibold))
+                .font(.nexusCaption.monospacedDigit().weight(.semibold))
                 .foregroundStyle(NexusTheme.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -922,7 +922,7 @@ struct NexusKPIStrip: View {
                         .minimumScaleFactor(0.7)
                     if !item.hint.isEmpty {
                         Text(item.hint)
-                            .font(.caption2)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.muted)
                             .lineLimit(2)
                     }
@@ -961,9 +961,9 @@ struct NexusMissingSource: View {
                 .foregroundStyle(NexusTheme.warn)
             VStack(alignment: .leading, spacing: 2) {
                 Text(LocalizedStringKey(title))
-                    .font(.caption.weight(.semibold))
+                    .font(.nexusCaption.weight(.semibold))
                 Text(LocalizedStringKey(detail))
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
         }
@@ -985,7 +985,7 @@ struct NexusChoicePills<Value: Hashable & Identifiable>: View {
                     selection = value
                 } label: {
                     Text(title(value))
-                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .font(.nexusCaption.monospacedDigit().weight(.semibold))
                         .foregroundStyle(selected ? NexusTheme.bg : NexusTheme.muted)
                         .padding(.horizontal, 8)
                         .frame(minHeight: NexusLayout.toolbarButtonSize - 2)

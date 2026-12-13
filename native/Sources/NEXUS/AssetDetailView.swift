@@ -95,7 +95,7 @@ struct AssetDetailView: View {
                         Text("Volver a \(parent.theme ?? parent.ticker ?? "tema")")
                         Spacer(minLength: 0)
                     }
-                    .font(.caption.weight(.semibold))
+                    .font(.nexusCaption.weight(.semibold))
                     .foregroundStyle(NexusTheme.accent)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 6)
@@ -134,7 +134,7 @@ struct AssetDetailView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             NexusSectionHeader(title: "Empresas del tema")
                             Text("El motor no ha recibido todavía el desglose de empresas. Actualiza los datos para cargarlo.")
-                                .font(.caption)
+                                .font(.nexusCaption)
                                 .foregroundStyle(NexusTheme.muted)
                         }
                         .nexusCard()
@@ -161,12 +161,12 @@ struct AssetDetailView: View {
                         )
                         ForEach(methodologyLines, id: \.self) { line in
                             Text("• \(line)")
-                                .font(.caption)
+                                .font(.nexusCaption)
                                 .foregroundStyle(NexusTheme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Text(methodologyFooter)
-                            .font(.caption2)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.warn)
                             .padding(.top, 2)
                     }
@@ -194,18 +194,18 @@ struct AssetDetailView: View {
                                     VStack(alignment: .leading, spacing: 3) {
                                         HStack {
                                             Text(item.source ?? "Fuente")
-                                                .font(.caption2.weight(.semibold))
+                                                .font(.nexusCaption.weight(.semibold))
                                                 .foregroundStyle(NexusTheme.accent)
                                             Spacer()
                                             ToneBadge(tone: item.tone, label: newsImpact(item.tone))
                                         }
                                         Text(item.title)
-                                            .font(.caption.weight(.semibold))
+                                            .font(.nexusCaption.weight(.semibold))
                                             .foregroundStyle(NexusTheme.text)
                                             .multilineTextAlignment(.leading)
                                             .lineLimit(2)
                                         Text("Titular · relación contextual, no causalidad.")
-                                            .font(.caption2)
+                                            .font(.nexusCaption)
                                             .foregroundStyle(NexusTheme.muted)
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -229,7 +229,7 @@ struct AssetDetailView: View {
                     )
 
                     Text("La fortaleza técnica, la recomendación macro y el permiso operativo son capas distintas. Respeta siempre el bloqueo global aunque este activo tenga un score alto.")
-                        .font(.caption)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                         .padding(.horizontal, 4)
                     }
@@ -253,7 +253,7 @@ struct AssetDetailView: View {
                     .font(.headline.weight(.bold))
                     .lineLimit(1)
                 Text(headerSubtitle)
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                     .lineLimit(2)
             }
@@ -352,7 +352,7 @@ struct AssetDetailView: View {
                 ToneBadge(tone: fxActionBadge, label: fxActionBadge)
             }
             Text(store.snapshot?.forex?.dual?[ticker == "USDEUR" ? "usd_view" : "eur_view"] ?? "Sin vista direccional.")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .lineLimit(2)
         }
@@ -362,10 +362,10 @@ struct AssetDetailView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(LocalizedStringKey(label))
-                    .font(.caption.weight(highlight ? .bold : .regular))
+                    .font(.nexusCaption.weight(highlight ? .bold : .regular))
                 Spacer()
                 Text(value.map { String(format: "%.0f", $0) } ?? "sin dato")
-                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .font(.nexusCaption.monospacedDigit().weight(.semibold))
                     .foregroundStyle(value == nil ? NexusTheme.muted : scoreColor(for: value.map { Int($0.rounded()) }))
             }
             NexusScoreBar(value: value, showValue: false)
@@ -384,7 +384,7 @@ struct AssetDetailView: View {
                         .font(.system(size: 28, weight: .bold, design: .rounded))
                         .foregroundStyle(scoreColor)
                     Text("/ 100")
-                        .font(.caption)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                     NexusScoreBar(value: scoreValue.map(Double.init), showValue: false)
                         .frame(maxWidth: 160)
@@ -404,7 +404,7 @@ struct AssetDetailView: View {
                             Text("Puesto \(rank)\(rankChange(delta))")
                         }
                     }
-                    .font(.caption2.weight(.semibold))
+                    .font(.nexusCaption.weight(.semibold))
                     .foregroundStyle(deltaColor(delta.scoreDelta))
                 }
             }
@@ -435,7 +435,7 @@ struct AssetDetailView: View {
                 }
                 NexusKVRow(
                     label: "Vol 20d",
-                    value: formatPct(score?.volatility20d ?? company?.volatility20d ?? metrics?.volatility20d),
+                    value: formatPercentLevel(score?.volatility20d ?? company?.volatility20d ?? metrics?.volatility20d),
                     help: "Variación anualizada reciente. Una cifra alta implica mayor incertidumbre y menor tamaño prudente."
                 )
             }
@@ -446,7 +446,7 @@ struct AssetDetailView: View {
     private var snapshotMetricsCaption: some View {
         let layer = store.snapshot?.freshness?.layers?.first { $0.key == (company == nil ? "market" : "companies") }
         return Text("Capa \(layer?.label ?? "Mercado") · referencia \(layer?.asOf ?? "sin fecha") · \(PresentationPolicy.statusLabel(layer?.status)) · \(layer?.ageLabel ?? "sin edad"). El gráfico se descarga por separado y puede tener otra fecha; sus velas no recalculan este score.")
-            .font(.caption2).foregroundStyle(NexusTheme.muted)
+            .font(.nexusCaption).foregroundStyle(NexusTheme.muted)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -501,14 +501,14 @@ struct AssetDetailView: View {
             )
             if let represents = parentTheme?.represents {
                 Text(represents.capitalized)
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
             let companyLayer = store.snapshot?.freshness?.layers?.first { $0.key == "companies" }
             let companyDetail = PresentationPolicy.companiesFreshnessSummary(layer: companyLayer)
                 ?? (companyLayer?.ageLabel ?? "sin fecha")
             Text("Datos del cesto: \(PresentationPolicy.statusLabel(companyLayer?.status)) · \(companyDetail). No es una cotización en tiempo real.")
-                .font(.caption2).foregroundStyle(NexusTheme.muted)
+                .font(.nexusCaption).foregroundStyle(NexusTheme.muted)
 
             HStack(spacing: 8) {
                 basketStat("Fuertes", "\(basketCount("FUERTE"))", NexusTheme.good)
@@ -524,7 +524,7 @@ struct AssetDetailView: View {
             if companyLayout == "tabla" {
                 companyTable(companies)
                 Text("Lectura técnica, no orden operativa. Pulsa el nombre para abrir el detalle completo.")
-                    .font(.caption2).foregroundStyle(NexusTheme.muted)
+                    .font(.nexusCaption).foregroundStyle(NexusTheme.muted)
             } else {
             HStack {
                 Text("EMPRESA")
@@ -532,7 +532,7 @@ struct AssetDetailView: View {
                 Text("SEÑAL / SCORE")
                     .frame(width: 112, alignment: .trailing)
             }
-            .font(.caption2.weight(.bold))
+            .font(.nexusCaption.weight(.bold))
             .foregroundStyle(NexusTheme.muted)
             .padding(.top, 2)
 
@@ -565,7 +565,7 @@ struct AssetDetailView: View {
                 Button { if let ticker = company.ticker { store.showAsset(ticker, themeTicker: parentTheme?.ticker) } } label: {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(company.name ?? company.ticker ?? "—").lineLimit(1)
-                        Text(company.listingLabel).font(.caption2).foregroundStyle(NexusTheme.muted)
+                        Text(company.listingLabel).font(.nexusCaption).foregroundStyle(NexusTheme.muted)
                     }
                 }.buttonStyle(.plain).foregroundStyle(NexusTheme.accent)
                     .help(companyAccessibilityLabel(company))
@@ -576,12 +576,12 @@ struct AssetDetailView: View {
             }.width(65)
             TableColumn("1M") { company in
                 Text(formatPct(company.momentum1m)).monospacedDigit()
-                    .foregroundStyle((company.momentum1m ?? 0) >= 0 ? NexusTheme.good : NexusTheme.bad)
+                    .foregroundStyle(variationTone(company.momentum1m))
             }.width(65)
             TableColumn("Score / lectura") { company in
                 HStack(spacing: 4) {
                     Text(company.score.map(String.init) ?? "—").monospacedDigit().bold()
-                    Text(company.action ?? "SIN DATOS").font(.caption2)
+                    Text(company.action ?? "SIN DATOS").font(.nexusCaption)
                 }
                 .help(companyTechnicalLabel(company.action, allowsEntry: store.snapshot?.sessionPlan?.allowsEntry == true))
             }.width(min: 95, ideal: 120, max: 150)
@@ -592,7 +592,7 @@ struct AssetDetailView: View {
         } primaryAction: { ids in
             openCompany(ids, in: companies)
         }
-        .font(.caption)
+        .font(.nexusCaption)
         .frame(height: min(640, CGFloat(companies.count) * 36 + 38))
         .background(NexusTheme.card)
     }
@@ -614,10 +614,10 @@ struct AssetDetailView: View {
     private func basketStat(_ title: String, _ value: String, _ tone: Color) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(LocalizedStringKey(title))
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
             Text(value)
-                .font(.caption.monospacedDigit().weight(.bold))
+                .font(.nexusCaption.monospacedDigit().weight(.bold))
                 .foregroundStyle(tone)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -850,7 +850,7 @@ struct AssetDetailView: View {
 
     private func deltaText(_ value: Double?) -> String {
         guard let value else { return "Sin comparación anterior" }
-        return "Score \(value >= 0 ? "+" : "")\(String(format: "%.1f", value))"
+        return "Score \(formatDelta(value))"
     }
 
     private func deltaSymbol(_ value: Double?) -> String {

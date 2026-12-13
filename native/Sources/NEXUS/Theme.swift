@@ -1,6 +1,16 @@
 import SwiftUI
 import AppKit
 
+/// caption1 y caption2 pueden ser de 10 pt en macOS. Respetamos el tamaño
+/// de texto preferido sin reducir la información de apoyo por debajo de 11.
+func captionPointSize(body: CGFloat) -> CGFloat { max(11, body - 2) }
+
+extension Font {
+    static var nexusCaption: Font {
+        .system(size: captionPointSize(body: NSFont.preferredFont(forTextStyle: .body).pointSize))
+    }
+}
+
 enum NexusTheme {
     // Superficies sólidas: el contraste debe depender del sistema visual de
     // NEXUS, no del escritorio que haya detrás de la ventana.
@@ -280,7 +290,7 @@ struct ToneBadge: View {
 
     var body: some View {
         Label(label ?? tone ?? "—", systemImage: NexusTheme.actionSymbol(tone))
-            .font(.caption.weight(.semibold))
+            .font(.nexusCaption.weight(.semibold))
             .foregroundStyle(NexusTheme.toneColor(tone))
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -297,7 +307,7 @@ struct StatusChipView: View {
         let title = PresentationPolicy.statusLabel(chip?.status, fallback: chip == nil ? "Sin datos" : "Sin confirmar")
         Text(title)
             .help(chip?.label ?? "")
-            .font(.caption.weight(.bold))
+            .font(.nexusCaption.weight(.bold))
             .foregroundStyle(NexusTheme.toneColor(chip?.tone))
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -355,7 +365,7 @@ struct NexusActionButton: View {
                 }
                 Text(LocalizedStringKey(title))
             }
-            .font(.caption.weight(.semibold))
+            .font(.nexusCaption.weight(.semibold))
             .padding(.horizontal, 10)
             .frame(minHeight: NexusLayout.toolbarButtonSize)
             .contentShape(Rectangle())
@@ -401,16 +411,33 @@ private enum NexusControlStyle {
     }
 }
 
+/// Las variaciones se leen también sin color. Un cero a la precisión
+/// mostrada es neutro; no se presentan signos negativos para -0,00.
+func formatVariation(_ value: Double?, digits: Int = 1, suffix: String = "") -> String {
+    guard let value, value.isFinite else { return "—" }
+    let precision = min(8, max(0, digits))
+    let magnitude = String(format: "%.*f", precision, abs(value))
+    let isZero = magnitude.allSatisfy { $0 == "0" || $0 == "." || $0 == "," }
+    let direction = isZero ? "→ " : (value > 0 ? "↑ +" : "↓ −")
+    return direction + magnitude + suffix
+}
+
+func variationTone(_ value: Double?) -> Color {
+    guard let value, value.isFinite, value != 0 else { return NexusTheme.muted }
+    return value > 0 ? NexusTheme.good : NexusTheme.bad
+}
+
 func formatPct(_ value: Double?) -> String {
-    guard let value else { return "—" }
-    let sign = value > 0 ? "+" : ""
-    return String(format: "%@%.2f%%", sign, value)
+    formatVariation(value, digits: 2, suffix: "%")
 }
 
 func formatDelta(_ value: Double?) -> String {
-    guard let value else { return "—" }
-    let sign = value > 0 ? "+" : ""
-    return String(format: "%@%.1f", sign, value)
+    formatVariation(value)
+}
+
+func formatPercentLevel(_ value: Double?) -> String {
+    guard let value, value.isFinite else { return "—" }
+    return String(format: "%.2f%%", value)
 }
 
 private enum SparklineDate {

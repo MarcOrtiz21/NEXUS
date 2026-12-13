@@ -27,8 +27,8 @@ struct FreshnessButtonLabel: View {
                 Image(systemName: glyph.symbol).foregroundStyle(glyph.color)
             }
             Text(layer == nil ? name : "\(name) · \(age)")
-                .font(.caption.monospacedDigit().weight(.semibold))
-            Image(systemName: "chevron.down").font(.caption).foregroundStyle(NexusTheme.muted)
+                .font(.nexusCaption.monospacedDigit().weight(.semibold))
+            Image(systemName: "chevron.down").font(.nexusCaption).foregroundStyle(NexusTheme.muted)
         }
         .padding(.horizontal, 8)
         .frame(minHeight: NexusLayout.toolbarButtonSize)
@@ -51,7 +51,7 @@ struct SourceStatusPanel: View {
                                     lastAttempt: store.lastAttemptAt, lastSuccess: store.lastSuccessfulRefreshAt)
                 if failed {
                     Text("No se pudo consultar el diagnóstico del motor. Las capas corresponden a la última lectura.")
-                        .font(.caption).fixedSize(horizontal: false, vertical: true)
+                        .font(.nexusCaption).fixedSize(horizontal: false, vertical: true)
                     Button("Volver a consultar") { request += 1 }
                 } else if status == nil {
                     ProgressView("Consultando fuentes…").controlSize(.small)
@@ -86,7 +86,7 @@ struct SourceStatusContent: View {
                     LabeledContent("Fase al consultar", value: PresentationPolicy.phaseLabel(phase))
                 }
             }
-            .font(.caption.monospacedDigit())
+            .font(.nexusCaption.monospacedDigit())
             if let chip = snapshot?.statusChip {
                 HStack {
                     Text("Motor").font(.subheadline.weight(.semibold))
@@ -151,7 +151,7 @@ struct SourceStatusContent: View {
                 }
             }
         }
-        .font(.caption)
+        .font(.nexusCaption)
         .foregroundStyle(NexusTheme.text)
         .fixedSize(horizontal: false, vertical: true)
     }

@@ -40,7 +40,7 @@ struct WatchlistView: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(NexusTheme.text)
                         Text(ticker)
-                            .font(.caption2.monospaced())
+                            .font(.nexusCaption.monospaced())
                             .foregroundStyle(NexusTheme.muted)
                     }
                     .frame(minWidth: 120, alignment: .leading)
@@ -48,15 +48,15 @@ struct WatchlistView: View {
                     VStack(alignment: .trailing, spacing: 4) {
                         NexusScoreBar(value: watchlistScore(ticker))
                         Text(watchlistAction(ticker))
-                            .font(.caption2)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.muted)
                     }
                     Text(watchlistHint(ticker))
-                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .font(.nexusCaption.monospacedDigit().weight(.semibold))
                         .foregroundStyle(NexusTheme.muted)
                         .frame(width: 72, alignment: .trailing)
                     Image(systemName: "chevron.right")
-                        .font(.caption2)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                 }
                 .contentShape(Rectangle())

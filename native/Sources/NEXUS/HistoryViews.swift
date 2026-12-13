@@ -73,23 +73,23 @@ struct HistoryView: View {
                     if let selected = selectedScorePoint {
                         HStack(spacing: 10) {
                             Text((pointDate(selected) ?? .distantPast), format: .dateTime.day().month(.abbreviated).year())
-                                .font(.caption.weight(.semibold))
+                                .font(.nexusCaption.weight(.semibold))
                             Text("Score \(selected.score.map(String.init) ?? "—")")
-                                .font(.caption.monospacedDigit())
+                                .font(.nexusCaption.monospacedDigit())
                             Text(selected.operationalAction ?? selected.action ?? "—")
-                                .font(.caption.weight(.semibold))
+                                .font(.nexusCaption.weight(.semibold))
                                 .foregroundStyle(NexusTheme.toneColor(selected.operationalAction ?? selected.action))
                             Spacer(minLength: 0)
                         }
                         .foregroundStyle(NexusTheme.muted)
                     } else {
                         Text("Pulsa la línea para ver score y acción de esa evaluación.")
-                            .font(.caption2)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.muted)
                     }
                 } else {
                     Text("Se necesitan al menos dos evaluaciones en este periodo.")
-                        .font(.caption)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                         .frame(maxWidth: .infinity, minHeight: 100)
                 }
@@ -105,7 +105,7 @@ struct HistoryView: View {
             VStack(alignment: .leading, spacing: 8) {
                 NexusSectionHeader(title: "Cambios operativos")
                 Text("Solo aparecen momentos en que cambió la recomendación operativa.")
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                 if filteredEvents.isEmpty {
                     Text("La recomendación todavía no ha cambiado.")
@@ -119,7 +119,7 @@ struct HistoryView: View {
                                 Text("\(event.from ?? "—") → \(event.to ?? "—")")
                                     .font(.subheadline.weight(.semibold))
                                 Text(explain(event.to))
-                                    .font(.caption)
+                                    .font(.nexusCaption)
                                     .foregroundStyle(NexusTheme.muted)
                             }
                             Spacer()
@@ -127,7 +127,7 @@ struct HistoryView: View {
                                 Text("Score \(event.score ?? 0)")
                                 Text(shortDate(event.capturedAt))
                             }
-                            .font(.caption2)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.muted)
                         }
                         .padding(.vertical, 5)
@@ -149,9 +149,9 @@ struct HistoryView: View {
                                 Text(mover.label ?? mover.ticker ?? "Activo")
                                 Spacer()
                                 Text("score \(formatDelta(mover.scoreDelta))")
-                                    .foregroundStyle((mover.scoreDelta ?? 0) >= 0 ? NexusTheme.good : NexusTheme.bad)
+                                    .foregroundStyle(variationTone(mover.scoreDelta))
                             }
-                            .font(.caption)
+                            .font(.nexusCaption)
                         }
                     }
                 }
@@ -193,14 +193,14 @@ struct HistoryView: View {
                             }
                             if selectedPointID == point.id {
                                 Text(explain(point.operationalAction ?? point.action))
-                                    .font(.caption)
+                                    .font(.nexusCaption)
                                     .foregroundStyle(NexusTheme.muted)
                             }
                         }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .font(.caption)
+                    .font(.nexusCaption)
                     Divider().opacity(0.10)
                 }
             }
@@ -256,7 +256,7 @@ struct HistoryView: View {
             title: ticker,
             value: formatPct(change),
             hint: "variación del periodo",
-            tone: (change ?? 0) >= 0 ? NexusTheme.good : NexusTheme.bad,
+            tone: variationTone(change),
             help: help
         )
     }
@@ -442,28 +442,28 @@ struct ForexGoldView: View {
         return NexusResponsiveGrid(wideColumns: 2, mediumColumns: 2) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("TIPO DE CAMBIO")
-                    .font(.caption.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(NexusTheme.accent)
                 Text(rates?.eurLabel ?? "1 EUR = — USD")
                     .font(.system(size: 26, weight: .bold, design: .rounded))
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
                 Text("Spot EUR/USD")
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
             .nexusCard()
             .nexusInteractive(label: "Abrir detalle de EUR/USD") { store.showAsset("EURUSD") }
             VStack(alignment: .leading, spacing: 4) {
                 Text("INVERSO")
-                    .font(.caption.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(NexusTheme.accent)
                 Text(rates?.usdLabel ?? "1 USD = — EUR")
                     .font(.system(size: 26, weight: .bold, design: .rounded))
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
                 Text("Cuántos euros compra 1 dólar")
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
             .nexusCard()
@@ -503,7 +503,7 @@ struct ForexGoldView: View {
             }
             if digest?.hasPrior == true {
                 Text("Ref. \(relativeAge(from: digest?.baselineCapturedAt))")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
         }
@@ -513,10 +513,10 @@ struct ForexGoldView: View {
     private var pairSelector: some View {
         HStack(spacing: 8) {
             Text("PAR PRINCIPAL")
-                .font(.caption.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.accent)
             Image(systemName: "questionmark.circle")
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .help("Elige qué orientación del mismo tipo de cambio se muestra. USD/EUR es la vista inicial.")
             Picker("Par principal", selection: $primaryPair) {
@@ -610,7 +610,7 @@ struct ForexGoldView: View {
                 metric("Relativo 3M", formatPct(fx?.signal?.rel3m))
             }
             Text(fx?.signal?.evolution ?? fx?.signal?.summary ?? "Sin evolución relativa disponible.")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -628,7 +628,7 @@ struct ForexGoldView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(LocalizedStringKey(title))
-                .font(.caption.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.accent)
             metric("Spot", number(spot, digits: 5))
             metric("MA20 / MA50", "\(number(ma20, digits: 5)) / \(number(ma50, digits: 5))")
@@ -644,7 +644,7 @@ struct ForexGoldView: View {
         let eur = fx?.EURUSD
         return VStack(alignment: .leading, spacing: 8) {
             Text("EUR/USD")
-                .font(.caption.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.accent)
             metric("Spot", eur?.price.map { String(format: "%.4f", $0) } ?? "—")
             metric("MA20 / MA50", "\(number(eur?.ma20, digits: 4)) / \(number(eur?.ma50, digits: 4))")
@@ -652,7 +652,7 @@ struct ForexGoldView: View {
             MetricBar(label: "Mom 1M", value: eur?.momentum1m, range: -5...5)
             MetricBar(label: "Mom 3M", value: eur?.momentum3m, range: -10...10)
             Text(fx?.dual?["eur_view"] ?? "—")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
         }
         .nexusCard()
@@ -666,7 +666,7 @@ struct ForexGoldView: View {
         let eur = fx?.EURUSD
         return VStack(alignment: .leading, spacing: 8) {
             Text("USD/EUR")
-                .font(.caption.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.accent)
             metric("Spot", number(inverse(eur?.price), digits: 5))
             metric("MA20 / MA50", "\(number(inverse(eur?.ma20), digits: 5)) / \(number(inverse(eur?.ma50), digits: 5))")
@@ -674,7 +674,7 @@ struct ForexGoldView: View {
             MetricBar(label: "Mom 1M", value: inverseReturn(eur?.momentum1m), range: -5...5)
             MetricBar(label: "Mom 3M", value: inverseReturn(eur?.momentum3m), range: -10...10)
             Text(fx?.dual?["usd_view"] ?? "—")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
         }
         .nexusCard()
@@ -689,17 +689,17 @@ struct ForexGoldView: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("PERSPECTIVA DEL ORO")
-                        .font(.caption.weight(.bold))
+                        .font(.nexusCaption.weight(.bold))
                         .foregroundStyle(NexusTheme.accent)
                     Text("Dirección agrupada, no permiso de entrada")
                         .font(.title2.weight(.bold))
                     Text(outlook?.asOf.map { "Datos hasta \($0)" } ?? "Esperando la primera captura macro completa")
-                        .font(.caption)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                 }
                 Spacer()
                 Text(goldStatusLabel(outlook?.status))
-                    .font(.caption2.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(NexusTheme.warn)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
@@ -718,11 +718,11 @@ struct ForexGoldView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(title)
-                    .font(.caption.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(NexusTheme.accent)
                 Spacer()
                 Text("\(horizon?.horizonDays ?? 0) sesiones")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -743,16 +743,16 @@ struct ForexGoldView: View {
                calibration.eligible == true {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(String(format: "Calibrada con el histórico: %.0f%%", calibrated))
-                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .font(.nexusCaption.monospacedDigit().weight(.semibold))
                     Text(calibration.note ?? "Probabilidad encogida hacia la frecuencia histórica.")
-                        .font(.caption2)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
             } else {
                 Text("Estimación alcista heurística · calibración pendiente")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
             HStack {
@@ -760,12 +760,12 @@ struct ForexGoldView: View {
                 Spacer()
                 Text("Cobertura \(horizon?.coveragePct.map { String(format: "%.0f%%", $0) } ?? "—")")
             }
-            .font(.caption)
+            .font(.nexusCaption)
             .foregroundStyle(NexusTheme.muted)
             NexusKVRow(label: "Calidad de datos", value: "\(horizon?.dataQuality ?? "—") · \(horizon?.freshCoveragePct.map { String(format: "%.0f%%", $0) } ?? "—") actualizados")
-                .font(.caption)
+                .font(.nexusCaption)
             Text("Fiabilidad predictiva: no demostrada · confianza baja")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.warn)
         }
         .nexusCard()
@@ -779,12 +779,12 @@ struct ForexGoldView: View {
                 .foregroundStyle(NexusTheme.accent)
             VStack(alignment: .leading, spacing: 4) {
                 Text("RÉGIMEN MACRO · CONTEXTO")
-                    .font(.caption.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(NexusTheme.accent)
                 Text(regime?.label ?? "Régimen indeterminado")
                     .font(.subheadline.weight(.semibold))
                 Text(regime?.note ?? "Faltan datos para clasificar el régimen; no modifica la señal.")
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
             Spacer(minLength: 0)
@@ -830,7 +830,7 @@ struct ForexGoldView: View {
                         .padding(.top, 8)
                     } label: {
                         Text(showAllGoldFactors ? "Ocultar factores secundarios" : "Mostrar \(secondary.count) factores secundarios")
-                            .font(.caption.weight(.semibold))
+                            .font(.nexusCaption.weight(.semibold))
                             .foregroundStyle(NexusTheme.accent)
                     }
                 }
@@ -858,7 +858,7 @@ struct ForexGoldView: View {
     private func goldDriverCard(title: String, group: GoldFactorGroup?, value: Double?) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title)
-                .font(.caption2.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.accent)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(group?.label ?? "Sin señal")
@@ -889,7 +889,7 @@ struct ForexGoldView: View {
                 goldHorizonChangeCard("63 SESIONES", change?.medium)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("FACTORES QUE MÁS CAMBIAN")
-                        .font(.caption2.weight(.bold))
+                        .font(.nexusCaption.weight(.bold))
                         .foregroundStyle(NexusTheme.accent)
                     ForEach(change?.drivers ?? []) { driver in
                         HStack {
@@ -900,11 +900,11 @@ struct ForexGoldView: View {
                                 .monospacedDigit()
                                 .foregroundStyle(contributionTone(driver.shortDelta ?? driver.mediumDelta))
                         }
-                        .font(.caption)
+                        .font(.nexusCaption)
                     }
                     if change?.drivers?.isEmpty != false {
                         Text("Sin variaciones comparables")
-                            .font(.caption)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.muted)
                     }
                 }
@@ -917,18 +917,18 @@ struct ForexGoldView: View {
     private func goldHorizonChangeCard(_ title: String, _ change: GoldHorizonChange?) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title)
-                .font(.caption2.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.accent)
             HStack(alignment: .firstTextBaseline) {
                 Text(change?.currentLabel ?? "—")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(change?.deltaProbability.map { String(format: "%+.1f pp", $0) } ?? "—")
+                Text(change?.deltaProbability.map { formatVariation($0, digits: 1, suffix: " pp") } ?? "—")
                     .font(.subheadline.monospacedDigit().weight(.bold))
                     .foregroundStyle(contributionTone(change?.deltaProbability))
             }
             Text("\(change?.previousProbability.map { String(format: "%.0f%%", $0) } ?? "—") → \(change?.currentProbability.map { String(format: "%.0f%%", $0) } ?? "—")")
-                .font(.caption.monospacedDigit())
+                .font(.nexusCaption.monospacedDigit())
                 .foregroundStyle(NexusTheme.muted)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -942,20 +942,20 @@ struct ForexGoldView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Label(group.label ?? "Factor", systemImage: available ? "checkmark.circle.fill" : "clock.badge.questionmark")
-                    .font(.caption.weight(.semibold))
+                    .font(.nexusCaption.weight(.semibold))
                     .foregroundStyle(available ? NexusTheme.text : NexusTheme.muted)
                 Spacer()
                 if available && group.scoreEnabled != false {
                     Text("1M \(signed(short)) · 3M \(signed(medium))")
-                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .font(.nexusCaption.monospacedDigit().weight(.semibold))
                         .foregroundStyle(contributionTone(short))
                 } else if available {
                     Text("SOLO CONTEXTO")
-                        .font(.caption2.weight(.bold))
+                        .font(.nexusCaption.weight(.bold))
                         .foregroundStyle(NexusTheme.warn)
                 } else {
                     Text("PENDIENTE")
-                        .font(.caption2.weight(.bold))
+                        .font(.nexusCaption.weight(.bold))
                         .foregroundStyle(NexusTheme.muted)
                 }
             }
@@ -964,7 +964,7 @@ struct ForexGoldView: View {
                 GoldContributionBar(value: medium, label: "3M")
             }
             Text(group.note ?? "")
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -988,13 +988,13 @@ struct ForexGoldView: View {
                 ForEach(details) { detail in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(detail.label ?? "Dato")
-                            .font(.caption2)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.muted)
                         Text(detail.display ?? "—")
                             .font(.subheadline.monospacedDigit().weight(.semibold))
                         if let provenance = goldDetailProvenance(detail) {
                             Text(provenance)
-                                .font(.caption2)
+                                .font(.nexusCaption)
                                 .foregroundStyle(detail.quality == "OK" ? NexusTheme.muted : NexusTheme.warn)
                                 .lineLimit(1)
                         }
@@ -1004,7 +1004,7 @@ struct ForexGoldView: View {
             }
             if details.isEmpty {
                 Text("Los datos aparecerán tras actualizar la caché macro.")
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
         }
@@ -1031,7 +1031,7 @@ struct ForexGoldView: View {
                 )
             } else {
                 NexusResponsiveGrid(wideColumns: 4, mediumColumns: 2, spacing: 10) {
-                    positioningMetric("NETO MANAGED MONEY", contracts(positioning?.netContracts), "\(formatPct(positioning?.netPctOI)) del OI")
+                    positioningMetric("NETO MANAGED MONEY", contracts(positioning?.netContracts), "\(formatPercentLevel(positioning?.netPctOI)) del OI")
                     positioningMetric("CAMBIO SEMANAL", signedContracts(positioning?.weeklyChangeContracts), "4 sem \(signedContracts(positioning?.fourWeekChangeContracts))")
                     positioningMetric("PERCENTIL 3 AÑOS", positioning?.percentile3Y.map { String(format: "%.0f", $0) } ?? "—", "z-score \(number(positioning?.zscore3Y, digits: 2))")
                     positioningMetric("ESTADO EN EL MODELO", gate == "ENABLED" ? "ACTIVO" : "CONTEXTO", gate == "ENABLED" ? "peso limitado" : "pendiente de ablación")
@@ -1069,17 +1069,17 @@ struct ForexGoldView: View {
                     .frame(height: 210)
                     .accessibilityLabel("Evolución normalizada del posicionamiento CFTC y del oro spot")
                     Text("Comparación normalizada: oro spot base 100; posicionamiento = 100 + 20 × z-score de tres años.")
-                        .font(.caption2)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                 }
 
                 NexusResponsiveGrid(wideColumns: 3, mediumColumns: 1, spacing: 10) {
-                    positioningMetric("CONCENTRACIÓN 4 MAYORES", "L \(formatPct(positioning?.concentration4LongPct))", "C \(formatPct(positioning?.concentration4ShortPct))")
-                    positioningMetric("CONCENTRACIÓN 8 MAYORES", "L \(formatPct(positioning?.concentration8LongPct))", "C \(formatPct(positioning?.concentration8ShortPct))")
+                    positioningMetric("CONCENTRACIÓN 4 MAYORES", "L \(formatPercentLevel(positioning?.concentration4LongPct))", "C \(formatPercentLevel(positioning?.concentration4ShortPct))")
+                    positioningMetric("CONCENTRACIÓN 8 MAYORES", "L \(formatPercentLevel(positioning?.concentration8LongPct))", "C \(formatPercentLevel(positioning?.concentration8ShortPct))")
                     positioningMetric("PRECIO VS POSICIÓN", positioning?.pricePositioningDivergence ?? "—", "publicado \(shortGoldDate(positioning?.releaseAt) ?? "—")")
                 }
                 Text("Fuente: \(positioning?.source ?? "CFTC") · Contrato \(positioning?.contractCode ?? "088691") · \(positioning?.contractUnits ?? "100 onzas troy por contrato")")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1091,14 +1091,14 @@ struct ForexGoldView: View {
     private func positioningMetric(_ title: String, _ value: String, _ hint: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.caption2.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.accent)
             Text(value)
                 .font(.title3.monospacedDigit().weight(.bold))
                 .minimumScaleFactor(0.75)
                 .lineLimit(1)
             Text(hint)
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .lineLimit(2)
         }
@@ -1122,7 +1122,7 @@ struct ForexGoldView: View {
                 )
                 Spacer(minLength: 8)
                 Text(PresentationPolicy.statusLabel(official?.status, fallback: "Pendiente"))
-                    .font(.caption2.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(official?.status == "PARTIAL" ? NexusTheme.warn : NexusTheme.muted)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
@@ -1132,7 +1132,7 @@ struct ForexGoldView: View {
             NexusResponsiveGrid(wideColumns: 2, mediumColumns: 1, spacing: 12) {
                 VStack(alignment: .leading, spacing: 9) {
                     Text("RESERVAS OFICIALES PUBLICADAS")
-                        .font(.caption.weight(.bold))
+                        .font(.nexusCaption.weight(.bold))
                         .foregroundStyle(NexusTheme.accent)
                     if let coverage = official?.coverage,
                        let fresh = coverage.fresh,
@@ -1140,7 +1140,7 @@ struct ForexGoldView: View {
                        let stale = coverage.stale,
                        let missing = coverage.missing {
                         Text("Fuentes: \(fresh) actuales · \(coverage.periodic ?? 0) semestral · \(archived) archivo · \(stale) caché · \(missing) sin dato")
-                            .font(.caption2)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1157,20 +1157,20 @@ struct ForexGoldView: View {
                                     Text(reserve.label ?? "Autoridad")
                                         .font(.subheadline.weight(.semibold))
                                     Text("Corte \(reserve.asOf ?? "—") · \(PresentationPolicy.statusLabel(reserve.status))")
-                                        .font(.caption2)
+                                        .font(.nexusCaption)
                                         .foregroundStyle(["STALE", "ARCHIVED", "PERIODIC"].contains(reserve.status ?? "") ? NexusTheme.warn : NexusTheme.muted)
                                     if let releaseDate = reserve.releaseDate {
                                         Text("Publicado \(releaseDate) · hora no verificada")
-                                            .font(.caption2)
+                                            .font(.nexusCaption)
                                             .foregroundStyle(NexusTheme.muted)
                                     }
                                     Text(reserve.source ?? "Fuente oficial")
-                                        .font(.caption2)
+                                        .font(.nexusCaption)
                                         .foregroundStyle(NexusTheme.muted)
                                         .lineLimit(1)
                                     if ["MISSING", "ARCHIVED", "PERIODIC"].contains(reserve.status ?? ""), let note = reserve.note {
                                         Text(note)
-                                            .font(.caption2)
+                                            .font(.nexusCaption)
                                             .foregroundStyle(NexusTheme.muted)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
@@ -1179,12 +1179,12 @@ struct ForexGoldView: View {
                                 VStack(alignment: .trailing, spacing: 2) {
                                     Text(reserve.tonnes.map { String(format: "%.1f t", $0) } ?? "—")
                                         .font(.subheadline.monospacedDigit().weight(.bold))
-                                    Text(reserve.changeTonnes.map { String(format: "Saldo vs anterior %+.2f t", $0) } ?? "sin comparativa")
-                                        .font(.caption2.monospacedDigit())
+                                    Text(reserve.changeTonnes.map { "Saldo vs anterior " + formatVariation($0, digits: 2, suffix: " t") } ?? "sin comparativa")
+                                        .font(.nexusCaption.monospacedDigit())
                                         .foregroundStyle(NexusTheme.muted)
                                     if let annual = reserve.change12MTonnes {
-                                        Text(String(format: "12 meses %+.2f t", annual))
-                                            .font(.caption2.monospacedDigit())
+                                        Text("12 meses " + formatVariation(annual, digits: 2, suffix: " t"))
+                                            .font(.nexusCaption.monospacedDigit())
                                             .foregroundStyle(NexusTheme.muted)
                                     }
                                 }
@@ -1194,7 +1194,7 @@ struct ForexGoldView: View {
                         }
                     }
                     Text(official?.coverage?.scope ?? "Cobertura oficial todavía incompleta.")
-                        .font(.caption2)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1205,11 +1205,11 @@ struct ForexGoldView: View {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
                         Text("PRESIÓN NEGOCIADA · GLD")
-                            .font(.caption.weight(.bold))
+                            .font(.nexusCaption.weight(.bold))
                             .foregroundStyle(NexusTheme.accent)
                         Spacer()
                         Text("PROXY")
-                            .font(.caption2.weight(.bold))
+                            .font(.nexusCaption.weight(.bold))
                             .foregroundStyle(NexusTheme.warn)
                     }
                     if proxy?.status == "PROXY" {
@@ -1217,7 +1217,7 @@ struct ForexGoldView: View {
                             .font(.title3.weight(.bold))
                             .foregroundStyle(contributionTone(proxy?.signedVolumeBalance))
                         NexusResponsiveGrid(wideColumns: 3, mediumColumns: 3, spacing: 8) {
-                            positioningMetric("BALANCE 20S", proxy?.signedVolumeBalance.map { String(format: "%+.0f%%", $0 * 100) } ?? "—", "volumen direccional")
+                            positioningMetric("BALANCE 20S", proxy?.signedVolumeBalance.map { formatVariation($0 * 100, digits: 0, suffix: "%") } ?? "—", "volumen direccional")
                             positioningMetric("PRECIO 1M", signed(proxy?.priceReturn1MPct), "GLD")
                             positioningMetric("VOL. 5D / 20D", number(proxy?.volumeRatio5D20D, digits: 2), "actividad relativa")
                         }
@@ -1229,7 +1229,7 @@ struct ForexGoldView: View {
                         )
                     }
                     Text(proxy?.note ?? "No hay datos suficientes para estimar presión negociada.")
-                        .font(.caption2)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1246,7 +1246,7 @@ struct ForexGoldView: View {
                     : "Flujos ETF reales: \(demand?.actualETFFlowsStatus ?? "STANDBY") · sin archivo GLD local disponible.",
                 systemImage: "lock.doc"
             )
-            .font(.caption2)
+            .font(.nexusCaption)
             .foregroundStyle(NexusTheme.muted)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -1261,11 +1261,11 @@ struct ForexGoldView: View {
         return VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .firstTextBaseline) {
                 Text("TENENCIAS FÍSICAS · GLD")
-                    .font(.caption.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(NexusTheme.accent)
                 Spacer()
                 Text(PresentationPolicy.statusLabel(holdings?.status, fallback: "Sin datos"))
-                    .font(.caption2.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(holdings?.status == "OK" ? NexusTheme.good : NexusTheme.warn)
             }
             if available {
@@ -1274,7 +1274,7 @@ struct ForexGoldView: View {
                         Text(holdings?.tonnes.map { String(format: "%.1f t", $0) } ?? "—")
                             .font(.title3.monospacedDigit().weight(.bold))
                         Text("Sesión \(holdings?.asOf ?? "—") · disponible \(holdings?.releaseAt.map { String($0.prefix(16)).replacingOccurrences(of: "T", with: " ") } ?? "—") UTC")
-                            .font(.caption2)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.muted)
                     }
                     Spacer(minLength: 8)
@@ -1291,7 +1291,7 @@ struct ForexGoldView: View {
                 }
                 if let shares = holdings?.sharesOutstandingDerived {
                     Text("Participaciones en circulación (derivadas): \(shares.formatted(.number.precision(.fractionLength(0))))")
-                        .font(.caption2.monospacedDigit())
+                        .font(.nexusCaption.monospacedDigit())
                         .foregroundStyle(NexusTheme.muted)
                 }
             } else {
@@ -1302,7 +1302,7 @@ struct ForexGoldView: View {
                 )
             }
             Text(holdings?.dataNotice ?? "Datos de World Gold Trust Services para uso personal; NEXUS no los distribuye.")
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1314,7 +1314,7 @@ struct ForexGoldView: View {
 
     private func signedTonnes(_ value: Double?) -> String {
         guard let value else { return "—" }
-        return String(format: "%+.1f t", value)
+        return formatVariation(value, digits: 1, suffix: " t")
     }
 
     private func contracts(_ value: Double?) -> String {
@@ -1324,7 +1324,7 @@ struct ForexGoldView: View {
 
     private func signedContracts(_ value: Double?) -> String {
         guard let value else { return "—" }
-        return String(format: "%+.0f", value)
+        return formatVariation(value, digits: 0)
     }
 
     private var ratesEnergyCard: some View {
@@ -1338,14 +1338,14 @@ struct ForexGoldView: View {
             ForEach(groups) { group in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(group.label ?? "Factor")
-                        .font(.caption.weight(.bold))
+                        .font(.nexusCaption.weight(.bold))
                         .foregroundStyle(NexusTheme.accent)
                     ForEach((group.details ?? []).filter { $0.available == true }) { detail in
                         VStack(alignment: .leading, spacing: 2) {
                             NexusKVRow(label: detail.label ?? "Dato", value: detail.display ?? "—")
                             if let provenance = goldDetailProvenance(detail) {
                                 Text(provenance)
-                                    .font(.caption2)
+                                    .font(.nexusCaption)
                                     .foregroundStyle(detail.quality == "OK" ? NexusTheme.muted : NexusTheme.warn)
                                     .lineLimit(1)
                             }
@@ -1353,7 +1353,7 @@ struct ForexGoldView: View {
                     }
                     if group.available != true {
                         Text("Sin dato público disponible")
-                            .font(.caption2)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.muted)
                     }
                 }
@@ -1370,7 +1370,7 @@ struct ForexGoldView: View {
             NexusSectionHeader(title: "QUÉ CAMBIARÍA LA SEÑAL")
             ForEach(changes, id: \.self) { change in
                 Label(change, systemImage: "arrow.triangle.branch")
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.text)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1385,10 +1385,10 @@ struct ForexGoldView: View {
         return VStack(alignment: .leading, spacing: 8) {
             NexusSectionHeader(title: "METODOLOGÍA Y COBERTURA")
             Text(outlook?.methodology ?? "Perspectiva todavía no disponible.")
-                .font(.caption.weight(.semibold))
+                .font(.nexusCaption.weight(.semibold))
             ForEach(outlook?.dataNotes ?? [], id: \.self) { note in
                 Label(note, systemImage: "info.circle")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1400,7 +1400,7 @@ struct ForexGoldView: View {
                     .fontWeight(.bold)
                     .foregroundStyle(NexusTheme.warn)
             }
-            .font(.caption)
+            .font(.nexusCaption)
             Divider().opacity(0.12)
             NexusKVRow(
                 label: "Archivo · todas las versiones",
@@ -1416,7 +1416,7 @@ struct ForexGoldView: View {
                 value: "\(history?.validation?["short"]?.sampleSize ?? 0) / \(history?.validation?["medium"]?.sampleSize ?? 0)"
             )
             Text("El backtest histórico aparece en su panel propio. Este recuento corresponde solo al seguimiento en vivo y necesita 30 resultados vencidos por horizonte.")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1437,7 +1437,7 @@ struct ForexGoldView: View {
                 )
                 Spacer(minLength: 8)
                 Text(promoted ? "CANDIDATO" : ready ? "PRELIMINAR" : "PENDIENTE")
-                    .font(.caption2.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(promoted ? NexusTheme.good : NexusTheme.warn)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
@@ -1446,11 +1446,11 @@ struct ForexGoldView: View {
 
             if report?.compatibleWithLive == false {
                 Text("Informe archivado: no corresponde a las reglas activas. No habilita pesos ni calibración; hay que recalcularlo.")
-                    .font(.caption).foregroundStyle(NexusTheme.warn)
+                    .font(.nexusCaption).foregroundStyle(NexusTheme.warn)
             }
             if report?.temporalQuality == "RECONSTRUCTED_WITH_ASSUMPTIONS" {
                 Text("Histórico reconstruido con supuestos: parte de los cierres previos a ALFRED se fechan en T+1. No equivale a vintages íntegramente verificados.")
-                    .font(.caption).foregroundStyle(NexusTheme.muted)
+                    .font(.nexusCaption).foregroundStyle(NexusTheme.muted)
             }
             if ready {
                 ViewThatFits(in: .horizontal) {
@@ -1466,12 +1466,12 @@ struct ForexGoldView: View {
                 Text(promoted
                      ? "El modelo supera las referencias definidas en ambos horizontes."
                      : "La mejora frente a las referencias sigue sin demostrarse de forma estable; la confianza permanece limitada.")
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(promoted ? NexusTheme.good : NexusTheme.warn)
                     .fixedSize(horizontal: false, vertical: true)
                 if (report?.reportSchemaVersion ?? 0) < 2 {
                     Text("Informe anterior: pendiente de recalcular las cuatro referencias y el diagnóstico de solapamiento.")
-                        .font(.caption)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.warn)
                 }
             } else {
@@ -1539,12 +1539,12 @@ struct ForexGoldView: View {
                 )
             }
             Text("Resultados vencidos: \(store.snapshot?.gold?.history?.settledOutcomes ?? 0). Las probabilidades no equivalen a una orden de entrada.")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
             if !settled.isEmpty {
                 Divider().opacity(0.12)
                 Text("RESULTADO OBSERVADO")
-                    .font(.caption2.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(NexusTheme.accent)
                 ForEach(Array(settled.suffix(5).reversed())) { point in
                     ViewThatFits(in: .horizontal) {
@@ -1561,7 +1561,7 @@ struct ForexGoldView: View {
                             goldOutcomeMetric("63S", probability: point.mediumProbability, returnPct: point.mediumReturnPct)
                         }
                     }
-                    .font(.caption)
+                    .font(.nexusCaption)
                 }
             }
         }
@@ -1573,7 +1573,7 @@ struct ForexGoldView: View {
         return HStack(spacing: 6) {
             Text(label).fontWeight(.bold)
             Text(probability.map { String(format: "%.0f%%", $0) } ?? "—")
-            Text(returnPct.map { String(format: "%+.2f%%", $0) } ?? "pendiente")
+            Text(returnPct.map { formatVariation($0, digits: 2, suffix: "%") } ?? "pendiente")
                 .foregroundStyle(returnPct == nil ? NexusTheme.muted : (correct ? NexusTheme.good : NexusTheme.bad))
             if returnPct != nil {
                 Image(systemName: correct ? "checkmark.circle.fill" : "xmark.circle.fill")
@@ -1601,7 +1601,7 @@ struct ForexGoldView: View {
                 )
                 Spacer(minLength: 8)
                 Text(badge)
-                    .font(.caption2.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(badgeColor)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
@@ -1613,7 +1613,7 @@ struct ForexGoldView: View {
                 temporalAuditMetric("INCUMPLIMIENTOS GUARDADOS", String(audit?.storedCutoffViolations ?? 0), detail: "rechazados en total \(audit?.futureObservationsRejectedTotal ?? 0)")
             }
             Text(policy?.policy ?? "Corte base desde el día 15 y recaptura posterior a eventos macro relevantes.")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1622,9 +1622,9 @@ struct ForexGoldView: View {
 
     private func temporalAuditMetric(_ title: String, _ value: String, detail: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption2.weight(.bold)).foregroundStyle(NexusTheme.accent)
+            Text(title).font(.nexusCaption.weight(.bold)).foregroundStyle(NexusTheme.accent)
             Text(value).font(.headline.monospacedDigit())
-            Text(detail).font(.caption2).foregroundStyle(NexusTheme.muted).lineLimit(2)
+            Text(detail).font(.nexusCaption).foregroundStyle(NexusTheme.muted).lineLimit(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -1652,11 +1652,11 @@ struct ForexGoldView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("\(label) SESIONES")
-                    .font(.caption.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(NexusTheme.accent)
                 Spacer()
                 Text("\(summary?.sampleSize ?? 0) resultados · \(summary?.nonOverlappingCount ?? 0)/30 cortes separados")
-                    .font(.caption2)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             }
             if summary?.status != "READY" {
@@ -1694,17 +1694,17 @@ struct ForexGoldView: View {
                     Text(summary?.directionalAccuracy.map { String(format: "%.0f%%", $0 * 100) } ?? "—")
                         .fontWeight(.bold)
                 }
-                .font(.caption)
+                .font(.nexusCaption)
                 HStack {
                     Text("Fallos · alta convicción")
                     Spacer()
                     Text("\(summary?.directionalMisses ?? 0) · \(summary?.highConfidenceMisses ?? 0)")
                         .fontWeight(.bold)
                 }
-                .font(.caption)
+                .font(.nexusCaption)
                 if let failure = failures.first {
-                    Text("Mayor error: \(goldDateLabel(failure.capturedAt)) · \(failure.probabilityUp.map { String(format: "%.0f%%", $0) } ?? "—") → \(failure.returnPct.map { String(format: "%+.2f%%", $0) } ?? "—")\(failure.dominantDriver.map { " · impulsor: \($0)" } ?? "")")
-                        .font(.caption2)
+                    Text("Mayor error: \(goldDateLabel(failure.capturedAt)) · \(failure.probabilityUp.map { String(format: "%.0f%%", $0) } ?? "—") → \(failure.returnPct.map { formatVariation($0, digits: 2, suffix: "%") } ?? "—")\(failure.dominantDriver.map { " · impulsor: \($0)" } ?? "")")
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.bad)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1753,7 +1753,7 @@ struct ForexGoldView: View {
                 }
             }
             Text("Se muestran primero las familias que conviene revisar. Esta prueba detecta redundancia; no autoriza por sí sola a cambiar pesos.")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1766,7 +1766,7 @@ struct ForexGoldView: View {
             .sorted { ($0.value.deltaBrierVsFull ?? 0) < ($1.value.deltaBrierVsFull ?? 0) }
         return VStack(alignment: .leading, spacing: 8) {
             Text("\(key) SESIONES")
-                .font(.caption.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.accent)
             ForEach(Array(entries.prefix(5)), id: \.key) { entry in
                 HStack(spacing: 8) {
@@ -1777,7 +1777,7 @@ struct ForexGoldView: View {
                         .lineLimit(1)
                     Spacer(minLength: 8)
                     Text("Δ Brier \(signedDecimal(entry.value.deltaBrierVsFull))")
-                        .font(.caption.monospacedDigit())
+                        .font(.nexusCaption.monospacedDigit())
                         .foregroundStyle(ablationTone(entry.value.interpretation))
                 }
                 .accessibilityElement(children: .combine)
@@ -1809,7 +1809,7 @@ struct ForexGoldView: View {
 
     private func signedDecimal(_ value: Double?) -> String {
         guard let value else { return "—" }
-        return String(format: "%+.4f", value)
+        return formatVariation(value, digits: 4)
     }
 
     private func goldBacktestHorizon(_ key: String, report: GoldBacktestReport?) -> some View {
@@ -1821,11 +1821,11 @@ struct ForexGoldView: View {
         return VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text("\(key) SESIONES")
-                    .font(.caption.weight(.bold))
+                    .font(.nexusCaption.weight(.bold))
                     .foregroundStyle(NexusTheme.accent)
                 Spacer()
                 Text("\(model?.sampleSize ?? 0) cortes")
-                    .font(.caption2.monospacedDigit())
+                    .font(.nexusCaption.monospacedDigit())
                     .foregroundStyle(NexusTheme.muted)
             }
             NexusKVRow(label: "Brier NEXUS", value: decimal(model?.brierScore, digits: 3))
@@ -1873,7 +1873,7 @@ struct ForexGoldView: View {
 
     private func signed(_ value: Double?) -> String {
         guard let value else { return "—" }
-        return String(format: "%+.1f", value)
+        return formatVariation(value, digits: 1)
     }
 
     private func contributionTone(_ value: Double?) -> Color {
@@ -1924,7 +1924,7 @@ struct ForexGoldView: View {
         let signal = gold?.signal
         return VStack(alignment: .leading, spacing: 8) {
             Text("ETF PROXY · GLD")
-                .font(.caption.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.accent)
             Text(signal?.bias ?? "—")
                 .font(.title3.weight(.bold))
@@ -1936,11 +1936,11 @@ struct ForexGoldView: View {
             metric("Fuente tipo real", signal?.realRateSource ?? "—")
             metric("VIX", number(signal?.vix, digits: 1))
             Text(signal?.summary ?? "Sin lectura de oro todavía.")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             Text("GLD se usa como proxy técnico y para la validación histórica; el gráfico principal muestra XAU/USD spot.")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1953,7 +1953,7 @@ struct ForexGoldView: View {
         let signal = store.snapshot?.forex?.signal
         return VStack(alignment: .leading, spacing: 8) {
             Text("RELATIVO EUR VS USD")
-                .font(.caption.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.accent)
             MetricBar(label: "Dif. 1M", value: signal?.rel1m, range: -5...5)
             MetricBar(label: "Dif. 3M", value: signal?.rel3m, range: -10...10)
@@ -1961,7 +1961,7 @@ struct ForexGoldView: View {
             Text(signal?.evolution ?? "Sin evolución disponible.")
                 .font(.subheadline.weight(.semibold))
             Text(signal?.summary ?? "El sesgo combina tendencia relativa y noticias.")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
         }
         .nexusCard()
@@ -1984,7 +1984,7 @@ struct ForexGoldView: View {
             MetricBar(label: "UUP 1M", value: dollarMomentum, range: -8...8)
             MetricBar(label: "Relativo GLD−UUP", value: relative, range: -8...8)
             Text(relative.map { $0 >= 0 ? "GLD gana fuerza relativa frente al índice dólar." : "El índice dólar gana fuerza relativa frente a GLD." } ?? "Sin comparación con el índice dólar todavía.")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -2014,7 +2014,7 @@ struct ForexGoldView: View {
             }
             if items.isEmpty {
                 Text("No hay titulares de euro, dólar u oro en esta captura.")
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             } else {
                 ForEach(items) { item in
@@ -2023,15 +2023,15 @@ struct ForexGoldView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(headlineTags(item))
-                                .font(.caption2.weight(.bold))
+                                .font(.nexusCaption.weight(.bold))
                                 .foregroundStyle(NexusTheme.accent)
                             Text(item.title)
-                                .font(.caption.weight(.semibold))
+                                .font(.nexusCaption.weight(.semibold))
                                 .foregroundStyle(NexusTheme.text)
                                 .multilineTextAlignment(.leading)
                                 .lineLimit(2)
                             Text(item.source ?? "Fuente")
-                                .font(.caption2)
+                                .font(.nexusCaption)
                                 .foregroundStyle(NexusTheme.muted)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2112,7 +2112,7 @@ struct ForexGoldView: View {
                 Text(mode == .gold
                     ? "No hay publicaciones de FOMC, CPI/PCE o NFP fechadas para los próximos 30 días."
                     : "No hay FOMC, CPI, NFP o BCE en las próximas 72 horas.")
-                    .font(.caption)
+                    .font(.nexusCaption)
                     .foregroundStyle(NexusTheme.muted)
             } else {
                 ForEach(events) { event in
@@ -2123,15 +2123,15 @@ struct ForexGoldView: View {
                             .padding(.top, 5)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(event.title ?? "Evento")
-                                .font(.caption.weight(.semibold))
+                                .font(.nexusCaption.weight(.semibold))
                                 .lineLimit(2)
                             Text(calendarWhen(event))
-                                .font(.caption2)
+                                .font(.nexusCaption)
                                 .foregroundStyle(NexusTheme.muted)
                         }
                         Spacer(minLength: 4)
                         Text(event.impact ?? "")
-                            .font(.caption2.weight(.bold))
+                            .font(.nexusCaption.weight(.bold))
                             .foregroundStyle(event.blocksSignals == true ? NexusTheme.bad : NexusTheme.warn)
                     }
                 }
@@ -2148,8 +2148,7 @@ struct ForexGoldView: View {
 
     private var fxPipLabel: String {
         guard let pips = digest?.eurusd?.pips else { return "—" }
-        let sign = pips > 0 ? "+" : ""
-        return String(format: "%@%.0f pips", sign, pips)
+        return formatVariation(pips, digits: 0, suffix: " pips")
     }
 
     private func digestChangeLabel(_ change: DigestChange?) -> String {
@@ -2162,10 +2161,10 @@ struct ForexGoldView: View {
     private func digestMetric(_ title: String, _ value: String, _ tone: Color) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(LocalizedStringKey(title))
-                .font(.caption2.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.muted)
             Text(value)
-                .font(.caption.weight(.semibold))
+                .font(.nexusCaption.weight(.semibold))
                 .foregroundStyle(tone)
                 .lineLimit(2)
                 .minimumScaleFactor(0.7)
@@ -2196,7 +2195,7 @@ struct ForexGoldView: View {
             NexusKVRow(label: "Euro", value: number(news?.eurScore, digits: 1), tone: NexusTheme.toneColor(news?.expectation))
             NexusKVRow(label: "Dólar", value: number(news?.usdScore, digits: 1))
             Text(news?.expectation ?? "Sin lectura de titulares.")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
         }
         .nexusCard()
@@ -2208,10 +2207,10 @@ struct ForexGoldView: View {
         let distance = eur?.price.flatMap { price in eur?.ma20.map { (price / $0 - 1) * 100 } }
         return VStack(alignment: .leading, spacing: 7) {
             NexusSectionHeader(title: "POSICIÓN TÉCNICA")
-            NexusKVRow(label: "Vs MA20", value: formatPct(distance), tone: (distance ?? 0) >= 0 ? NexusTheme.good : NexusTheme.bad)
-            NexusKVRow(label: "Vol. 20d", value: formatPct(eur?.volatility20d))
+            NexusKVRow(label: "Vs MA20", value: formatPct(distance), tone: variationTone(distance))
+            NexusKVRow(label: "Vol. 20d", value: formatPercentLevel(eur?.volatility20d))
             Text("Evita perseguir el precio si se aleja demasiado de su media.")
-                .font(.caption)
+                .font(.nexusCaption)
                 .foregroundStyle(NexusTheme.muted)
         }
         .nexusCard()
@@ -2224,7 +2223,7 @@ struct ForexGoldView: View {
             Spacer()
             Text(value).fontWeight(.semibold)
         }
-        .font(.caption)
+        .font(.nexusCaption)
     }
 
     private func number(_ value: Double?, digits: Int) -> String {
@@ -2252,10 +2251,10 @@ struct GoldContributionBar: View {
     var body: some View {
         HStack(spacing: 5) {
             Text(label)
-                .font(.caption2.weight(.bold))
+                .font(.nexusCaption.weight(.bold))
                 .foregroundStyle(NexusTheme.muted)
             Image(systemName: symbol)
-                .font(.caption2)
+                .font(.nexusCaption)
                 .foregroundStyle(tone)
             ProgressView(value: min(abs(value ?? 0), 22), total: 22)
                 .tint(tone)
@@ -2279,7 +2278,7 @@ struct GoldContributionBar: View {
 
     private var spokenValue: String {
         guard let value else { return "no disponible" }
-        return String(format: "%+.1f puntos", value)
+        return formatVariation(value, digits: 1, suffix: " puntos")
     }
 }
 
@@ -2296,7 +2295,7 @@ struct MetricBar: View {
                 Text(formatPct(value))
                     .foregroundStyle(color)
             }
-            .font(.caption)
+            .font(.nexusCaption)
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.10))
@@ -2330,15 +2329,15 @@ struct PaperView: View {
                 let paper = store.snapshot?.paper
                 VStack(alignment: .leading, spacing: 6) {
                     Text("QUÉ ES PAPER")
-                        .font(.caption.weight(.bold))
+                        .font(.nexusCaption.weight(.bold))
                         .foregroundStyle(NexusTheme.accent)
                     Text("Una simulación: aplica las decisiones de NEXUS a una cartera ficticia. No representa dinero real ni una recomendación de ejecución.")
                         .font(.subheadline)
                     Text("Sirve para comprobar si las señales habrían protegido o hecho crecer la cartera.")
-                        .font(.caption)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                     Text("Cada captura operativa actualiza el valor. Solo se rebalancea si un peso objetivo cambia más de 0,5 puntos respecto al último reparto ejecutado.")
-                        .font(.caption)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.muted)
                 }
                 .nexusCard()
@@ -2370,7 +2369,7 @@ struct PaperView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         NexusSectionHeader(title: "ESCENARIOS ORIENTATIVOS", help: "Estimaciones mecánicas sobre la asignación actual; no predicciones.")
                         ForEach(scenarios) { scenario in
-                            NexusKVRow(label: scenario.label ?? "Escenario", value: formatPct(scenario.portfolioPct), tone: (scenario.portfolioPct ?? 0) < 0 ? NexusTheme.bad : NexusTheme.good)
+                            NexusKVRow(label: scenario.label ?? "Escenario", value: formatPct(scenario.portfolioPct), tone: variationTone(scenario.portfolioPct))
                         }
                     }
                     .nexusCard()
@@ -2383,7 +2382,7 @@ struct PaperView: View {
                             .foregroundStyle(NexusTheme.warn)
                         ForEach(warnings, id: \.self) { warning in
                             Text(warning)
-                                .font(.caption)
+                                .font(.nexusCaption)
                                 .foregroundStyle(NexusTheme.muted)
                         }
                     }
@@ -2395,7 +2394,7 @@ struct PaperView: View {
                 NexusAdaptiveGrid(minimumWidth: 340) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("ÚLTIMA SEÑAL OPERATIVA")
-                            .font(.caption.weight(.bold))
+                            .font(.nexusCaption.weight(.bold))
                             .foregroundStyle(NexusTheme.accent)
                         Text(paper?.portfolio?.lastAction ?? "—")
                             .font(.title2.weight(.bold))
@@ -2410,7 +2409,7 @@ struct PaperView: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("ASIGNACIÓN ACTUAL")
-                            .font(.caption.weight(.bold))
+                            .font(.nexusCaption.weight(.bold))
                             .foregroundStyle(NexusTheme.accent)
                         let allocation = paper?.riskSummary?.positionWeights ?? [:]
                         ForEach(allocation.sorted(by: { $0.value > $1.value }), id: \.key) { key, value in
@@ -2420,7 +2419,7 @@ struct PaperView: View {
                                     .tint(key == "CASH" ? NexusTheme.good : NexusTheme.accent)
                                 Text(String(format: "%.1f%%", value)).frame(width: 54, alignment: .trailing)
                             }
-                            .font(.caption)
+                            .font(.nexusCaption)
                         }
                     }
                     .nexusCard()
@@ -2429,11 +2428,11 @@ struct PaperView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("ÚLTIMOS REBALANCEOS SIMULADOS")
-                        .font(.caption.weight(.bold))
+                        .font(.nexusCaption.weight(.bold))
                         .foregroundStyle(NexusTheme.accent)
                     if let count = paper?.valuationCount {
                         Text("\(count) valoraciones · \(paper?.tradeCount ?? 0) rebalanceos · \(paper?.legacyCount ?? 0) registros heredados")
-                            .font(.caption)
+                            .font(.nexusCaption)
                             .foregroundStyle(NexusTheme.muted)
                     }
                     let changed = (paper?.trades ?? []).filter { $0.kind == "rebalance" }.suffix(8).reversed()
@@ -2450,7 +2449,7 @@ struct PaperView: View {
                                 Text("Score \(trade.score ?? 0)")
                                 Text(money(trade.portfolioValue))
                             }
-                            .font(.caption)
+                            .font(.nexusCaption)
                             Divider().opacity(0.10)
                         }
                     }
@@ -2468,9 +2467,9 @@ struct PaperView: View {
 
     private func metric(_ title: String, _ value: String, _ hint: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(LocalizedStringKey(title)).font(.caption).foregroundStyle(NexusTheme.muted)
+            Text(LocalizedStringKey(title)).font(.nexusCaption).foregroundStyle(NexusTheme.muted)
             Text(value).font(.title2.monospacedDigit().weight(.bold))
-            Text(hint).font(.caption2).foregroundStyle(NexusTheme.muted)
+            Text(hint).font(.nexusCaption).foregroundStyle(NexusTheme.muted)
         }
         .nexusCard()
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2520,7 +2519,7 @@ struct PaperView: View {
                 .frame(height: 240)
                 if paper?.benchmarkValid == false {
                     Label("SPY se compara solo desde el primer punto visible; el alpha histórico sigue desactivado por baseline inválida.", systemImage: "exclamationmark.triangle")
-                        .font(.caption)
+                        .font(.nexusCaption)
                         .foregroundStyle(NexusTheme.warn)
                 }
             } else {
@@ -2576,7 +2575,7 @@ struct PaperView: View {
         let risk = holdings.reduce(0.0) { total, item in
             total + item.value / 100 * (store.snapshot?.assets?[item.key]?.volatility20d ?? 0)
         }
-        return formatPct(risk)
+        return formatPercentLevel(risk)
     }
 
     private func shortUpdate(_ raw: String?) -> String {
@@ -2626,13 +2625,13 @@ private struct TrackRecordCard: View {
                 help: "Se toma la última captura operativa antes de cada cierre. Las ventanas no solapadas son un subconjunto de las evaluadas. Las pendientes aún no han vencido o les falta un cierre exacto. No modifica las señales."
             )
             if horizons.isEmpty {
-                Text("Aún no hay suficiente historial.").font(.caption).foregroundStyle(NexusTheme.muted)
+                Text("Aún no hay suficiente historial.").font(.nexusCaption).foregroundStyle(NexusTheme.muted)
             }
             ForEach(horizons, id: \.forwardSessions) { item in
                 let horizon = item.forwardSessions.map { "\($0) sesiones" } ?? "\(item.forwardDays ?? 5) días"
                 Text(horizon).font(.subheadline.weight(.semibold))
                 Text("\(item.sampleSize ?? 0) evaluadas · \(item.independentSampleSize ?? 0) no solapadas · \(item.pendingCount ?? 0) pendientes")
-                    .font(.caption.monospacedDigit())
+                    .font(.nexusCaption.monospacedDigit())
                     .foregroundStyle(NexusTheme.muted)
                 if (item.sampleSize ?? 0) > 0 {
                     NexusResponsiveGrid(wideColumns: 2, mediumColumns: 1) {
@@ -2640,7 +2639,7 @@ private struct TrackRecordCard: View {
                         NexusSummaryMetricCard(title: "Acierto defensivo", value: rate(item.defensiveHitRatePct), hint: "n=\(item.defensiveCount ?? 0)")
                     }
                 } else if let message = item.message {
-                    Text(message).font(.caption).foregroundStyle(NexusTheme.muted)
+                    Text(message).font(.nexusCaption).foregroundStyle(NexusTheme.muted)
                 }
             }
         }
