@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from engine_status import SourceAttempt
+
 from config import (
     FRED_API_KEY,
     FRED_CALENDAR_CACHE_FILE,
@@ -133,13 +135,16 @@ def _cache_is_fresh(payload: Dict[str, Any], now: datetime, start: date, end: da
 def _get_cached_release_dates(now: datetime, force: bool = False) -> Dict[str, List[Dict[str, str]]]:
     """Devuelve fechas crudas por release_id; refresca como máximo una petición por release cada TTL."""
     global _memory_cache
+    attempt = SourceAttempt("fred_calendar")
 
     if not FRED_API_KEY:
+        attempt.finish("disabled", 0)
         return {}
 
     start, end = _cache_window(now)
 
     if not force and _memory_cache is not None and _cache_is_fresh(_memory_cache, now, start, end):
+        attempt.finish("cached", len(_memory_cache["releases"]), cached=_memory_cache.get("captured_at"))
         return _memory_cache["releases"]
 
     disk = _load_disk_cache()
@@ -152,6 +157,7 @@ def _get_cached_release_dates(now: datetime, force: bool = False) -> Dict[str, L
             "releases": disk["releases"],
         }
         logging.info("Usando caché FRED release calendar...")
+        attempt.finish("cached", len(disk["releases"]), cached=disk.get("captured_at"))
         return disk["releases"]
 
     stale_disk = disk
@@ -165,10 +171,11 @@ def _get_cached_release_dates(now: datetime, force: bool = False) -> Dict[str, L
             releases[key] = _fetch_release_dates_api(release_id, start, end)
         except Exception as exc:
             failed += 1
-            logging.warning(f"Error al leer calendario FRED release {release_id}: {exc}")
+            logging.warning("Error al leer calendario FRED %s: %s", release_id, type(exc).__name__)
             if stale_disk and key in stale_disk.get("releases", {}):
                 releases[key] = stale_disk["releases"][key]
 
+    attempt.coverage(len(FRED_RELEASES) - failed, len(FRED_RELEASES))
     if not releases and stale_disk:
         logging.info("Usando caché FRED release calendar obsoleta (API no disponible)...")
         return stale_disk.get("releases", {})

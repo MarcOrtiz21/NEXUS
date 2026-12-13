@@ -15,6 +15,7 @@ from typing import Iterator
 import requests
 
 from config import CACHE_DIR
+from engine_status import record_scheduled
 
 ENGINE_URL = "http://127.0.0.1:8765"
 REFRESH_TIMEOUT_SECONDS = 600
@@ -60,15 +61,19 @@ def run(session=requests) -> int:
         if not acquired:
             logging.info("Otra actualización programada sigue en curso; se omite.")
             return 0
+        mode = "engine"
         try:
             if engine_alive(session):
                 captured = refresh_via_engine(session)
                 logging.info("Actualizado vía motor de la app · captura %s", captured)
             else:
+                mode = "headless"
                 captured = refresh_headless()
                 logging.info("Actualizado sin app · captura %s", captured)
+            record_scheduled(LOCK_FILE, mode, captured=captured)
             return 0
         except Exception:
+            record_scheduled(LOCK_FILE, mode, failed=True)
             logging.exception("Falló la actualización programada")
             return 1
 

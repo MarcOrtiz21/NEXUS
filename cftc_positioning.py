@@ -22,6 +22,7 @@ import requests
 from pandas.tseries.holiday import USFederalHolidayCalendar
 from pandas.tseries.offsets import CustomBusinessDay
 
+from engine_status import SourceAttempt
 from config import CFTC_GOLD_CACHE_FILE, CFTC_GOLD_CACHE_TTL_SECONDS
 
 
@@ -219,7 +220,14 @@ def fetch_gold_cot_history(
     session: Any = requests,
 ) -> list[dict[str, Any]]:
     """Descarga y cachea exclusivamente las filas COMEX Gold de la CFTC."""
+    attempt = SourceAttempt("cftc")
     cached = _read_cache(cache_path)
+    cached_at = None
+    if cached:
+        try:
+            cached_at = datetime.fromtimestamp(cache_path.stat().st_mtime, tz=timezone.utc).isoformat()
+        except OSError:
+            pass
     rows = cached
     if refresh or not cached or not _cache_is_fresh(cache_path):
         params = {
@@ -235,10 +243,16 @@ def fetch_gold_cot_history(
             if parsed:
                 rows = _derive(parsed)
                 _write_cache(rows, cache_path)
-        except Exception:
+                attempt.finish("ok", len(rows))
+            else:
+                attempt.finish("error", len(cached), "NoData", cached=cached_at)
+        except Exception as exc:
+            attempt.finish("error", len(cached), type(exc).__name__, cached=cached_at)
             # La aplicación debe seguir abriendo con la última caché; si nunca
             # hubo una, la ausencia se propaga explícitamente.
             rows = cached
+    else:
+        attempt.finish("cached", len(cached), cached=cached_at)
 
     filtered = []
     for row in rows:

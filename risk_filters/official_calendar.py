@@ -15,6 +15,8 @@ from typing import Any, Callable, Dict, List
 
 import requests
 
+from engine_status import SourceAttempt
+
 _RETRY_AFTER = timedelta(minutes=15)
 
 
@@ -77,12 +79,15 @@ class OfficialDecisionCalendar:
         cache_path: Path | None = None,
         session: Any = None,
     ) -> List[date]:
+        attempt = SourceAttempt(self.source)
         path = cache_path or self.cache_path
         if self._memory and self._fresh(self._memory, now):
+            attempt.finish("cached", len(self._memory["decisions"]), cached=self._memory.get("captured_at"))
             return self._dates(self._memory)
         disk = self._read(path)
         if disk and self._fresh(disk, now):
             self._memory = disk
+            attempt.finish("cached", len(disk["decisions"]), cached=disk.get("captured_at"))
             return self._dates(disk)
         if self._last_failure is not None and now - self._last_failure < _RETRY_AFTER:
             return self._dates(disk)
@@ -97,7 +102,8 @@ class OfficialDecisionCalendar:
             if not decisions:
                 raise ValueError("la página no contiene reuniones reconocibles")
         except Exception as exc:
-            logging.warning(f"Error al leer calendario {self.source}: {exc}")
+            logging.warning("Error al leer calendario %s: %s", self.source, type(exc).__name__)
+            attempt.finish("error", len((disk or {}).get("decisions", [])), type(exc).__name__, cached=(disk or {}).get("captured_at"))
             self._last_failure = now
             return self._dates(disk)
 
@@ -110,4 +116,5 @@ class OfficialDecisionCalendar:
         self._write(path, payload)
         self._memory = payload
         self._last_failure = None
+        attempt.finish("ok", len(decisions))
         return decisions

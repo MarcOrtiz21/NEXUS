@@ -22,6 +22,7 @@ from typing import Any
 
 import requests
 
+from engine_status import SourceAttempt
 from config import GOLD_DEMAND_CACHE_FILE, GOLD_DEMAND_CACHE_TTL_SECONDS
 
 
@@ -469,9 +470,11 @@ def fetch_official_gold_demand(
     session: Any = requests,
 ) -> dict[str, Any]:
     """Recupera saldos físicos oficiales; ante fallo conserva la última caché."""
+    attempt = SourceAttempt("reserves")
     cached = _read_cache(cache_path)
     if (cached and cached.get("schema_version") == RESERVE_SCHEMA_VERSION
             and not refresh and _cache_fresh(cache_path) and _rbi_cache_within_limit(cached)):
+        attempt.finish("cached", len(cached.get("reserves") or []), cached=cached.get("captured_at"))
         return cached
 
     records: list[dict[str, Any]] = []
@@ -662,6 +665,7 @@ def fetch_official_gold_demand(
         fallback = dict(cached)
         fallback["status"] = "STALE"
         fallback["errors"] = errors
+        attempt.finish("error", len(cached.get("reserves") or []), "NoData", cached=cached.get("captured_at"))
         return fallback
 
     fresh = sum(item.get("status") == "OK" for item in records)
@@ -689,6 +693,7 @@ def fetch_official_gold_demand(
         "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "errors": errors,
     }
+    attempt.coverage(fresh + archived + periodic, len(records))
     if available and not errors:
         _write_cache(payload, cache_path)
     return payload

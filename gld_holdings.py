@@ -35,6 +35,7 @@ import requests
 from pandas.tseries.holiday import USFederalHolidayCalendar
 from pandas.tseries.offsets import CustomBusinessDay
 
+from engine_status import SourceAttempt
 from config import (
     GLD_HOLDINGS_CACHE_FILE,
     GLD_HOLDINGS_CACHE_TTL_SECONDS,
@@ -235,8 +236,10 @@ def fetch_gld_holdings(
     session: Any = None,
 ) -> dict[str, Any]:
     """Descarga el archivo GLD y degrada a la caché local si falla."""
+    attempt = SourceAttempt("gld")
     cached = _read_cache(cache_path)
     if cached and not refresh and _cache_fresh(cache_path):
+        attempt.finish("cached", len(cached.get("rows") or []), cached=cached.get("fetched_at"))
         return {**cached, "source_status": "CACHE"}
 
     client = session or requests
@@ -253,6 +256,7 @@ def fetch_gld_holdings(
         if not rows:
             raise ValueError("El archivo GLD no contiene filas válidas")
     except Exception as exc:
+        attempt.finish("error", len(cached.get("rows") or []), type(exc).__name__, cached=cached.get("fetched_at"))
         if cached:
             return {**cached, "source_status": "STALE", "error": str(exc)[:200]}
         return {"rows": [], "source_status": "MISSING", "error": str(exc)[:200]}
@@ -284,6 +288,7 @@ def fetch_gld_holdings(
         "rows": rows,
     }
     _write_json_atomic(cache_path, payload)
+    attempt.finish("ok", len(rows))
     return {**payload, "source_status": "OK"}
 
 

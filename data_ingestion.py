@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Dict, Any
 from itertools import combinations
 
+from engine_status import SourceAttempt
 from config import (
     FRED_API_KEY,
     MARKET_CACHE_FILE,
@@ -2544,6 +2545,8 @@ def fetch_market_data(
             as_of=ev.get("as_of"),
         )
 
+    market_attempt = SourceAttempt("market")
+    live_prices = 0
     if requested_tickers:
         tickers = sorted(requested_tickers)
         logging.info("Descargando datos de mercado (yfinance, 2 años)...")
@@ -2552,6 +2555,7 @@ def fetch_market_data(
         market_captured_at = market_received_at.isoformat(timespec="seconds")
         if df is not None and not df.empty and "Close" in df.columns:
             df_close = df["Close"]
+            live_prices = sum(ticker in df_close and df_close[ticker].notna().any() for ticker in tickers)
             vix_live = False
             spy_live = False
             non_us_fetched = False
@@ -2689,6 +2693,11 @@ def fetch_market_data(
                 _mark_quality(data, key, "yfinance", "ERROR", "sin respuesta a tiempo")
 
     market_live = us_equity_live or non_us_live
+    if requested_tickers:
+        market_attempt.coverage(int(live_prices), len(requested_tickers))
+    else:
+        market_attempt.finish("cached" if have_fast else "skipped", len(data.get("Assets") or {}),
+                              cached=(fast_cache or {}).get("captured_at"))
 
     # ─── 1b. Detalle de empresas de rotación (caché independiente) ───
     # Estas empresas alimentan la vista detallada, pero no deben bloquear ni
@@ -2729,6 +2738,8 @@ def fetch_market_data(
     else:
         company_download_tickers = []
 
+    company_attempt = SourceAttempt("companies")
+    succeeded_tickers: list[str] = []
     if company_download_tickers:
         logging.info(
             "Descargando detalle de %s empresas de rotación (yfinance, 2 años)...",
@@ -2827,6 +2838,12 @@ def fetch_market_data(
         elif not _rotation_cache_complete(rotation_cache):
             _mark_quality(data, "RotationCompanies", "yfinance:companies", "MISSING", "sin respuesta a tiempo")
 
+    if company_download_tickers:
+        company_attempt.coverage(len(succeeded_tickers), len(company_download_tickers))
+    else:
+        company_attempt.finish("cached" if have_rotation else "skipped", len(data.get("RotationCompanies") or {}),
+                               cached=(rotation_cache or {}).get("captured_at"))
+
     if have_rotation or company_download_tickers:
         for ticker in company_tickers:
             q_key = f"RotationCompanies.{ticker}"
@@ -2851,7 +2868,16 @@ def fetch_market_data(
     # automática una sola vez. La caché antigua continúa disponible como
     # fallback si FRED o una fuente secundaria no responden.
     macro_live = not use_slow_cache and (refresh or not have_slow or slow_schema_outdated)
+    if not macro_live:
+        for name, keys in (("pe", ("PE_Trailing", "PE_Forward")),
+                           ("fred", ("US2Y", "M2_Latest", "CPI_Latest", "China_M2_YoY_Pct")),
+                           ("cftc", ("CFTC_MM_Net_Contracts",)), ("gld", ("GLD_Holdings_Tonnes",)),
+                           ("reserves", ("GoldOfficialDemand",))):
+            count = sum(data.get(key) is not None for key in keys)
+            SourceAttempt(name).finish("cached" if count else "skipped", count,
+                                       cached=(slow_cache or {}).get("captured_at") if count else None)
     if macro_live:
+        pe_attempt = SourceAttempt("pe")
         ref_today = now_utc.date()
         # Reloj fijo en ejecuciones históricas; en vivo, capturar tras la respuesta.
         pe_clock_override = now_utc.isoformat(timespec="seconds") if now is not None else None
@@ -2913,6 +2939,9 @@ def fetch_market_data(
             if data.get("PE_Forward") is None:
                 _mark_quality(data, "PE_Forward", "Siblis:USA/pe-forward", "ERROR", str(e))
 
+        pe_attempt.coverage(sum((data["DataQuality"].get(key) or {}).get("status") == "OK"
+                                for key in ("PE_Forward", "PE_Trailing")), 2)
+        fred_attempt = SourceAttempt("fred")
         # ─── 2b. Tipos 2Y y curva de rendimiento (FRED DGS10 − DGS2, misma sesión; ^TNX solo intradía) ───
         if FRED_API_KEY:
             logging.info("Descargando tipos 10Y y 2Y desde FRED para la curva...")
@@ -3128,6 +3157,7 @@ def fetch_market_data(
             ):
                 _mark_quality(data, key, "FRED", "MISSING", "FRED_API_KEY no configurada")
 
+        fred_duration = fred_attempt.elapsed_ms()
         # ─── 4c. Posicionamiento semanal CFTC/COMEX del oro ───
         # Esta fuente es pública y no depende de FRED. La fecha del informe no
         # basta: summarize_gold_positioning filtra por release_at para impedir
@@ -3197,6 +3227,7 @@ def fetch_market_data(
         data["GoldRevisions"] = fetch_gold_revision_diagnostics(as_of=datetime.fromisoformat(captured_at).date(), refresh=refresh)
 
         # ─── 5. FRED: Liquidez China (M2 YoY) ───
+        fred_attempt.resume(fred_duration)
         if FRED_API_KEY:
             logging.info("Descargando M2 China desde FRED...")
             china_raw = _fetch_fred_series("MYAGM2CNM189N", limit=24)
@@ -3225,6 +3256,13 @@ def fetch_market_data(
                 _mark_quality(data, "China_M2_YoY_Pct", "FRED:MYAGM2CNM189N", "MISSING", as_of=data.get("China_M2_AsOf"))
         else:
             _mark_quality(data, "China_M2_YoY_Pct", "FRED:MYAGM2CNM189N", "MISSING", "FRED_API_KEY no configurada")
+
+        if FRED_API_KEY:
+            fred_quality = [item for item in data["DataQuality"].values()
+                            if str(item.get("source", "")).startswith("FRED")]
+            fred_attempt.coverage(sum(item.get("status") == "OK" for item in fred_quality), len(fred_quality))
+        else:
+            fred_attempt.finish("disabled", 0)
 
     data = _apply_cache_fallback(data, cache)
     _tag_rotation_listings(data)

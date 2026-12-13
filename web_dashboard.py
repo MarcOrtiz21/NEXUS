@@ -5,6 +5,10 @@ Dashboard web local para NEXUS (FastAPI).
 from __future__ import annotations
 
 import os
+from contextlib import asynccontextmanager
+
+import background_refresh
+import engine_status
 import time
 from datetime import datetime, timezone
 from itertools import chain
@@ -28,7 +32,13 @@ from user_settings import (
     save_user_settings,
 )
 
-app = FastAPI(title="NEXUS Dashboard", version="1.18")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    with engine_status.engine_log():
+        yield
+
+
+app = FastAPI(title="NEXUS Dashboard", version="1.18", lifespan=_lifespan)
 
 _STARTED_AT = time.time()
 _STARTED_AT_UTC = datetime.fromtimestamp(_STARTED_AT, tz=timezone.utc).isoformat()
@@ -368,6 +378,14 @@ def api_paper() -> JSONResponse:
 @app.get("/api/track-record")
 def api_track_record() -> JSONResponse:
     return JSONResponse(evaluate_session_track_record(include_samples=True))
+
+
+@app.get("/api/status")
+def api_status() -> JSONResponse:
+    return JSONResponse({
+        "sources": engine_status.source_status(),
+        "scheduled_refresh": engine_status.last_scheduled(background_refresh.LOCK_FILE),
+    }, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/health")

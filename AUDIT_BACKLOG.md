@@ -284,7 +284,7 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 ## 3. Ingesta de datos
 
-### [ ] 21. No hay registro del motor ni estado por fuente · `MEDIDO`
+### [x] 21. No hay registro del motor ni estado por fuente · `MEDIDO`
 
 **Qué pasa.** La salida del motor va a una tubería de la que la app solo extrae la fase de arranque (`EngineStartupDiagnostics`); el resto se descarta. En `~/Library/Logs/NEXUS/`, aparte del registro de la tarea programada, lo más reciente es del 1 de octubre. Cuando una fuente falla, solo se ve «calidad de datos baja».
 
@@ -295,6 +295,8 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 4. La parte visual es el punto 32.
 
 **Hecho cuando.** Test que simula el fallo de una fuente y lo ve en `/api/status`; el archivo de registro se crea al arrancar.
+
+**Verificado (#21).** Registro local rotativo y `/api/status` sin reconstrucción: cobertura, estado, edad desde éxito, duración y último error categorizado de mercado, empresas, PER/FRED, oro, noticias y calendarios, más la última tarea programada. Pruebas ASGI de caída real simulada, caché, RSS/NewsAPI y rotación del registro en directorio temporal; no se persisten URL ni textos de excepción.
 
 ### [x] 22. PER forward: se fía del orden de la respuesta y no caduca · `CÓDIGO`
 
