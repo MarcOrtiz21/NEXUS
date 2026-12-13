@@ -62,6 +62,7 @@ def run() -> dict:
         caches = list(Path(tmp).glob("*.json"))
         report["cache_files"] = len(caches)
         report["cache_bytes"] = sum(p.stat().st_size for p in caches)
+        report["market_bytes"] = sum(p.stat().st_size for p in (ingestion.MARKET_CACHE_FILE, ingestion.FAST_MARKET_CACHE_FILE))
         if report["companies"] != len(set(ingestion.ROTATION_COMPANY_TICKERS.values())) or not report["cache_files"]:
             raise RuntimeError("Perfil incompleto: no se recibieron las series sintéticas o no se guardó su caché")
         return report

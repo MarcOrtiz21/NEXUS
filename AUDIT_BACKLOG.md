@@ -211,7 +211,7 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Reconstrucción sin descarga < 1 s (medir con el mismo perfil). Test: dos llamadas seguidas hacen una sola ronda de peticiones; test de equivalencia de enlazado entre la versión antigua y la nueva sobre 30 titulares sintéticos.
 
-### [ ] 14. 36 MB de cachés por guardar un año de velas dos veces · `MEDIDO`
+### [x] 14. 36 MB de cachés por guardar un año de velas dos veces · `MEDIDO`
 
 **Qué pasa.** `fast_market.json` y `market_data.json` pesan 18 MB cada uno; 12 MB de cada uno es `PriceSparklines` (327 tickers × 252 puntos × 9 campos), idéntico en ambos, y se escriben con `indent=2`. La app solo usa los últimos 42 puntos (`_trim_sparklines`).
 
@@ -221,6 +221,8 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 3. Bajar `SPARKLINE_POINTS` a lo que realmente consume alguien (comprobar usos de las 252 sesiones antes: medias de 200 se calculan aparte).
 
 **Hecho cuando.** Las dos cachés suman < 6 MB, los 288 tests pasan y la app muestra los mismos minigráficos.
+
+**Verificado (#14/#28).** En frío se guarda y relee rotación antes de omitir series idénticas; si falla se conservan ambos respaldos. `scripts/benchmark_cold_ingestion.py`: 333 series, 298 empresas, 2.741.883 B entre las dos cachés de mercado y 4.600.318 B entre las cuatro (antes de reordenar: 8.156.374 B). Se comprueban OHLC, 42 puntos de empresas, 252 de núcleo y el respaldo legado; 442 pruebas Python.
 
 ### [ ] 15. Cada respuesta del motor pesa 3,6 MB · `MEDIDO`
 

@@ -717,7 +717,7 @@ def _save_tier_cache(
     *,
     captured_at: str | None = None,
     source: str | None = None,
-) -> None:
+) -> bool:
     try:
         clean = {k: v for k, v in payload.items() if not k.startswith("_")}
         # La caché rápida puede contener velas sin el bloque RotationCompanies.
@@ -730,8 +730,10 @@ def _save_tier_cache(
         if source or payload.get("source"):
             clean["source"] = source or payload.get("source")
         save_json(path, clean)
+        return True
     except Exception as exc:
         logging.warning(f"No se pudo guardar cache {path.name}: {exc}")
+        return False
 
 
 def _cache_is_fresh(cache: Dict[str, Any] | None, ttl_seconds: int) -> bool:
@@ -1478,6 +1480,25 @@ def _rotation_only_sparklines(payload: Dict[str, Any] | None) -> Dict[str, list]
         for ticker, rows in points.items()
         if ticker in rotation and isinstance(rows, list) and rows
     }
+
+
+def _save_rotation_preview(
+    data: Dict[str, Any], *, captured_at: str, now: datetime,
+) -> Dict[str, Any] | None:
+    """Solo se puede quitar un respaldo si la copia nueva es realmente legible."""
+    payload = _extract_tier_payload(data, ROTATION_CACHE_KEYS)
+    if not payload:
+        return None
+    previews = _rotation_only_sparklines(data)
+    if previews:
+        payload["PriceSparklines"] = previews
+    written = _save_tier_cache(
+        ROTATION_MARKET_CACHE_FILE, payload, captured_at=captured_at, source="yfinance:companies",
+    )
+    if written is not True or not previews:
+        return None
+    saved = _load_tier_cache(ROTATION_MARKET_CACHE_FILE, now=now)
+    return saved if _rotation_cache_present(saved) else None
 
 
 def _market_cache_projection(
@@ -3454,9 +3475,15 @@ def fetch_market_data(
     if now is not None:
         data["_as_of"] = now_utc.isoformat(timespec="seconds")
 
+    # La rotación puede guardarse aunque falle macro. En frío se confirma primero:
+    # si falla su escritura o lectura conservamos las series en ambas copias.
+    confirmed_rotation = rotation_cache if have_rotation else None
+    if rotation_cache_updated:
+        confirmed_rotation = _save_rotation_preview(data, captured_at=captured_at, now=now_utc)
+
     core_sane = "VIX" not in sanity_rejected and "SPY" not in sanity_rejected
     if market_live and data.get("VIX") is not None and data.get("US10Y") is not None and core_sane:
-        market_payload = _market_cache_projection(data, rotation_cache if have_rotation else None)
+        market_payload = _market_cache_projection(data, confirmed_rotation)
         _save_market_cache(market_payload)
         fast_payload = _extract_tier_payload(market_payload, FAST_CACHE_KEYS)
         if fast_payload:
@@ -3471,18 +3498,6 @@ def fetch_market_data(
                 SLOW_MACRO_CACHE_FILE, slow_payload,
                 captured_at=captured_at, source="FRED",
             )
-
-    # El detalle de empresas tiene ciclo de vida propio: puede guardarse aun
-    # cuando una fuente macro concreta no haya respondido en este ciclo.
-    rotation_payload = _extract_tier_payload(data, ROTATION_CACHE_KEYS)
-    if rotation_cache_updated and rotation_payload:
-        company_sparklines = _rotation_only_sparklines(data)
-        if company_sparklines:
-            rotation_payload["PriceSparklines"] = company_sparklines
-        _save_tier_cache(
-            ROTATION_MARKET_CACHE_FILE, rotation_payload,
-            captured_at=captured_at, source="yfinance:companies",
-        )
 
     logging.info("Ingesta de datos completada.")
     return data
