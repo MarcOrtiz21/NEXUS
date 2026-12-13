@@ -298,9 +298,19 @@ def api_live() -> JSONResponse:
 
 
 @app.get("/api/native")
-def api_native() -> JSONResponse:
-    """Contrato completo para la app SwiftUI."""
+def api_native(cached_only: bool = False) -> Response:
+    """El modo de seguimiento no recalcula aunque haya vencido el TTL."""
+    if cached_only:
+        current = snapshot_service.peek_current()
+        response = JSONResponse(current) if current is not None else Response(status_code=204)
+        response.headers["Cache-Control"] = "no-store"
+        return response
     return _snapshot_response(snapshot_service.get)
+
+
+@app.get("/api/native/version")
+def api_native_version() -> JSONResponse:
+    return JSONResponse(snapshot_service.version(), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/native/chart/{ticker}")

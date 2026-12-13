@@ -264,6 +264,8 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Con la app abierta, `launchctl kickstart gui/$(id -u)/com.nexus.background-refresh` se refleja en pantalla en menos de 1 min. Test del endpoint en `tests/test_web_dashboard.py`.
 
+**Implementado y probado con simulación (#18).** `/api/native/version` y `?cached_only=true` nunca reconstruyen. Un evento del hijo por la tubería existente avisa tras la persistencia de otra tarea. Swift verifica proyecto, huella y fecha; no hay sondeo nuevo. Prueba con hijo sintético y `NexusStore` real: cambio en <5 s y cero descargas repetidas a igual huella. **Pendiente:** comprobación con la tarea real de macOS. Si se reutiliza un motor ajeno a la tubería, se comprueba al activar o despertar la app o en su ciclo normal, sin garantía de <1 min.
+
 ### [x] 19. La primera actualización tras días tarda 2,5 minutos · `MEDIDO` (causa sin desglosar)
 
 **Qué pasa.** En frío 2,5 min; en caliente 22 s. Sospechas de la revisión: un subproceso de Python nuevo por cada lote de yfinance (`_run_isolated`), `threads=False`, series FRED pedidas en serie.

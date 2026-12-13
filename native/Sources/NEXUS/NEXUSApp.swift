@@ -20,6 +20,9 @@ struct NEXUSApp: App {
                 .frame(minWidth: 820, minHeight: 680)
                 .preferredColorScheme(.dark)
                 .background(WindowConfigurator())
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    Task { await store.receiveExternalSnapshot() }
+                }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     store.shutdownOwnedEngine()
                 }

@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from history_view import summarize_history
-from native_api import build_native_snapshot
+from native_api import build_native_snapshot, native_content_hash
 from signal_track_record import evaluate_session_track_record
 
 
@@ -138,6 +138,7 @@ def fixture_json() -> str:
     # La huella del código de oro no es parte de este contrato de tipos/valores.
     if snapshot.get("gold", {}).get("outlook", {}).get("model_fingerprint"):
         snapshot["gold"]["outlook"]["model_fingerprint"] = "synthetic-fixture"
+    snapshot["audit"]["snapshot_hash"] = native_content_hash(snapshot)
     return json.dumps(snapshot, ensure_ascii=False, sort_keys=True, allow_nan=False, indent=2) + "\n"
 
 

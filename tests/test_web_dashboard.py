@@ -60,6 +60,69 @@ def _asgi_request(app, method: str, path: str) -> tuple[int, dict[str, str], dic
     return asyncio.run(_run())
 
 
+class NativeVersionTests(unittest.TestCase):
+    def test_version_and_cached_only_never_rebuild_even_when_ttl_expires(self):
+        calls = []
+        def builder(**kwargs):
+            calls.append(kwargs)
+            return {"captured_at_utc": str(len(calls)), "audit": {"snapshot_hash": "A" if len(calls) < 3 else "B"}}
+
+        service = SnapshotService(builder=builder, ttl_seconds=0)
+        with mock.patch.object(web_dashboard, "snapshot_service", service):
+            def version():
+                code, headers, payload = _asgi_request(web_dashboard.app, "GET", "/api/native/version")
+                self.assertEqual(code, 200)
+                self.assertEqual(headers["cache-control"], "no-store")
+                return payload
+            self.assertIsNone(version()["snapshot_hash"])
+            self.assertEqual(_asgi_request(web_dashboard.app, "GET", "/api/native?cached_only=true")[0], 204)
+            self.assertFalse(calls)
+            service.get(force=True)
+            self.assertEqual(version()["snapshot_hash"], "A")
+            service.get(force=True)
+            self.assertEqual(version()["snapshot_hash"], "A")
+            self.assertEqual(version()["captured_at_utc"], "2")
+            with mock.patch("snapshot_service.emit_event") as event:
+                service.get(force=True, export=True, automatic=True)
+                event.assert_called_once_with("ready")
+            self.assertEqual(version()["snapshot_hash"], "B")
+            cached = _asgi_request(web_dashboard.app, "GET", "/api/native?cached_only=true")[2]
+            self.assertEqual(cached["captured_at_utc"], "3")
+            self.assertEqual(len(calls), 3)
+            service.invalidate()
+            self.assertIsNone(version()["snapshot_hash"])
+
+    def test_version_is_nonblocking_during_a_build_and_no_ready_on_failure(self):
+        from engine_status import enter_phase
+        def builder(**kwargs):
+            enter_phase("companies")
+            _, _, version = _asgi_request(web_dashboard.app, "GET", "/api/native/version")
+            self.assertTrue(version["building"])
+            self.assertEqual(version["phase"], "companies")
+            raise TimeoutError()
+        service = SnapshotService(builder=builder)
+        with mock.patch.object(web_dashboard, "snapshot_service", service), \
+             mock.patch("snapshot_service.emit_event") as event:
+            self.assertEqual(_asgi_request(web_dashboard.app, "POST", "/api/native/refresh?automatic=true")[0], 504)
+            self.assertFalse(_asgi_request(web_dashboard.app, "GET", "/api/native/version")[2]["building"])
+            event.assert_not_called()
+
+    def test_content_hash_ignores_reconstruction_but_not_price_quality_or_settings(self):
+        from native_api import native_content_hash
+        snapshot = {"captured_at_utc": "a", "audit": {"exported": False},
+                    "assets": {"SPY": {"price": 120}}, "settings": {"refresh_interval_seconds": 300},
+                    "freshness": {"layers": [{"id":"market", "status":"OK", "age_seconds":10}]}}
+        initial = native_content_hash(snapshot)
+        snapshot["captured_at_utc"] = "b"
+        snapshot["freshness"]["layers"][0]["age_seconds"] = 15
+        self.assertEqual(initial, native_content_hash(snapshot))
+        for row, key, value in [(snapshot["assets"]["SPY"], "price", 121),
+                                (snapshot["settings"], "refresh_interval_seconds", 60),
+                                (snapshot["freshness"]["layers"][0], "status", "STALE")]:
+            with mock.patch.dict(row, {key: value}):
+                self.assertNotEqual(initial, native_content_hash(snapshot))
+
+
 class TrackRecordEndpointTests(unittest.TestCase):
     def test_details_show_exact_targets_and_pending_without_extra_snapshots(self):
         rows = [{"captured_at": "2026-11-23T12:00:00+00:00", "action": "COMPRAR"}]

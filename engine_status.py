@@ -214,6 +214,7 @@ class BuildProgress:
                 logger.info("fase=%s ms=%.2f", self._phase, elapsed * 1000)
             self._since = now
             self._phase = phase
+            emit_event("phase:" + (phase or "idle"))
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -230,3 +231,15 @@ def enter_phase(name: str) -> None:
     build = _active.get()
     if build is not None and name in _PHASES:
         build.enter(name)
+
+
+def emit_event(kind: str) -> None:
+    """Señal breve por la tubería que ya drena la app, sin red ni sondeos."""
+    if os.environ.get("NEXUS_ENGINE_EVENTS") != "1":
+        return
+    if kind not in {"ready", "phase:idle"} and not (kind.startswith("phase:") and kind[6:] in _PHASES):
+        return
+    try:
+        os.write(1, f"[nexus] {kind}\n".encode("ascii"))
+    except OSError:
+        pass

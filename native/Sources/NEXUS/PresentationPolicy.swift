@@ -33,6 +33,11 @@ enum PresentationPolicy {
         Double(pointCount) > max(120, width / 3)
     }
 
+    static func shouldPublish(_ candidate: NativeSnapshot, replacing current: NativeSnapshot?) -> Bool {
+        guard let hash = candidate.audit?.snapshotHash, !hash.isEmpty else { return true }
+        return hash != current?.audit?.snapshotHash
+    }
+
     static func parseSnapshotDate(_ raw: String?) -> Date? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)

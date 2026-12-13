@@ -16,7 +16,7 @@ from uuid import UUID
 
 from config import NATIVE_SNAPSHOT_TTL_SECONDS
 from native_api import build_native_snapshot
-from engine_status import BuildProgress
+from engine_status import BuildProgress, emit_event
 
 DEFAULT_BUSY_WAIT_SECONDS = 25.0
 DEFAULT_CACHED_WAIT_SECONDS = 0.2
@@ -141,13 +141,31 @@ class SnapshotService:
                     if len(self._completed_attempts) > MAX_RECOVERABLE_REFRESHES:
                         self._completed_attempts.popitem(last=False)
             self._finish_build_locked()
-            return snapshot
+        if export and automatic and attempt_id is None:
+            # Solo una tarea externa: el POST de la app ya tiene su respuesta.
+            emit_event("ready")
+        return snapshot
 
     def _finish_build_locked(self) -> None:
         self._in_flight_build = False
         self._in_flight_refresh = False
         self._in_flight_attempt = None
         self._condition.notify_all()
+
+    def peek_current(self) -> Dict[str, Any] | None:
+        """No aplica TTL ni arranca un cálculo; las capturas servidas son inmutables."""
+        with self._condition:
+            return self._cached[0] if self._cached else None
+
+    def version(self) -> Dict[str, Any]:
+        with self._condition:
+            snapshot = self._cached[0] if self._cached else {}
+            return {
+                "captured_at_utc": snapshot.get("captured_at_utc"),
+                "snapshot_hash": (snapshot.get("audit") or {}).get("snapshot_hash"),
+                "building": self._in_flight_build,
+                "phase": self.progress.snapshot()["phase"] if self._in_flight_build else None,
+            }
 
     def peek_exported(self, *, attempt_id: UUID | None = None) -> Dict[str, Any] | None:
         """Consulta el intento indicado o, sin identificador, el último refresco."""

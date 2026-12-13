@@ -20,6 +20,16 @@ struct EngineHealth: Decodable, Equatable {
     }
 }
 
+struct NativeVersion: Decodable {
+    let snapshotHash: String?
+    let capturedAtUtc: String?
+    let building: Bool
+    let phase: String?
+    enum CodingKeys: String, CodingKey {
+        case snapshotHash = "snapshot_hash", capturedAtUtc = "captured_at_utc", building, phase
+    }
+}
+
 enum EngineProbe: Equatable {
     case health(EngineHealth)
     case connectionRefused
@@ -145,6 +155,35 @@ actor NexusAPIClient {
         case .startOwned, .restartOwned, .unconfirmed:
             throw NexusAPIError.engineUnavailable("No se pudo confirmar un motor de este proyecto. No se guardaron cambios.")
         }
+    }
+
+    private func metadata<T: Decodable>(_ path: String, as type: T.Type) async throws -> T {
+        let url = try snapshotURL(path, attemptID: nil)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.timeoutInterval = 4
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.url == url, http.statusCode == 200 else {
+            throw NexusAPIError.empty
+        }
+        return try JSONDecoder().decode(type, from: data)
+    }
+
+    func fetchVersion() async throws -> NativeVersion {
+        try await metadata("/api/native/version", as: NativeVersion.self)
+    }
+
+    /// Solo se llama al recibir un evento. La caché puede invalidarse entre los dos GET.
+    func fetchChangedSnapshot(currentHash: String?) async throws -> NativeSnapshot? {
+        let version = try await fetchVersion()
+        guard let hash = version.snapshotHash, !hash.isEmpty, hash != currentHash else { return nil }
+        let url = try snapshotURL("/api/native?cached_only=true", attemptID: nil)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.timeoutInterval = 15
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.url == url, http.statusCode == 200 else { return nil }
+        let candidate = try Self.decodeNativeSnapshot(data)
+        guard let next = candidate.audit?.snapshotHash, !next.isEmpty, next != currentHash else { return nil }
+        return candidate
     }
 
     func fetchNative(persist: Bool, attemptID: UUID? = nil, automatic: Bool = false) async throws -> NativeSnapshot {

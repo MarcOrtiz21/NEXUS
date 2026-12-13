@@ -6,6 +6,8 @@ Reutiliza el motor Python y expone un contrato estable vía FastAPI.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 
 from engine_status import enter_phase
@@ -58,7 +60,7 @@ from risk_filters.news_feed import fx_gold_headlines
 from risk_filters.sentiment import aggregate_news_narratives, analyze_news_items
 from signal_track_record import evaluate_session_track_record
 from user_settings import get_setting, normalize_watchlist
-from utils import build_snapshot, snapshot_signature
+from utils import build_snapshot
 
 
 def _seconds_until(iso_ts: str | None) -> int | None:
@@ -215,6 +217,45 @@ def _gold_capture_context(events: list[dict[str, Any]]) -> dict[str, Any]:
     return {}
 
 
+def native_content_hash(snapshot: Dict[str, Any]) -> str:
+    """Firma de lo que puede cambiar la lectura, no de cuándo se volvió a servir.
+
+    Incluye los precios de todas las series visibles y los datos operativos.
+    La edad, los contadores de segundos y las fechas de recepción no deben por
+    sí solos invalidar una lectura. Los cambios de vigencia sí la invalidan.
+    """
+    def stable(value):
+        if isinstance(value, dict):
+            return {str(k): stable(v) for k, v in value.items() if k not in {
+                "age_seconds", "age_label", "captured_at_utc", "countdown_seconds", "hours_until",
+                "generated_at", "fetched_at", "checked_at_utc", "updated_at_utc",
+            }}
+        if isinstance(value, (tuple, list)):
+            return [stable(v) for v in value]
+        return value
+
+    content = {key: snapshot.get(key) for key in (
+        "status", "decision", "settings", "watchlist", "market", "assets", "global_markets",
+        "forex", "rotation", "calendar", "block_banner", "session_plan", "track_record",
+    )}
+    content["layers"] = (snapshot.get("freshness") or {}).get("layers")
+    content["news"] = [{k: v for k, v in row.items() if k != "captured_at"}
+                       for row in (snapshot.get("news") or {}).get("items", []) if isinstance(row, dict)]
+    content["sentiment"] = (snapshot.get("news") or {}).get("sentiment")
+    content["gold"] = {key: (snapshot.get("gold") or {}).get(key) for key in (
+        "outlook", "demand", "positioning", "history", "change", "experiment", "revisions",
+    )}
+    content["history"] = {k: (snapshot.get("history") or {}).get(k) for k in ("count", "latest", "action_changes")}
+    content["paper"] = {k: (snapshot.get("paper") or {}).get(k) for k in (
+        "trade_count", "valuation_count", "risk_summary", "latest",
+    )}
+    payload = stable(content)
+    # Las velas no llevan la hora de recepción. Evitar recorrerlas dos veces en Python.
+    payload["sparklines"] = snapshot.get("sparklines")
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> Dict[str, Any]:
     raw = (
         build_snapshot(use_news=True, export=export, automatic=True)
@@ -367,7 +408,7 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
     freshness = freshness_layers(data)
 
     sources = sorted({str(item.get("source") or "RSS") for item in news_items})
-    return {
+    snapshot = {
         "schema": "nexus.native.v1",
         "captured_at_utc": raw.get("captured_at_utc"),
         "settings": {
@@ -378,7 +419,6 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
             "macos_notifications": get_setting("macos_notifications"),
         },
         "audit": {
-            "snapshot_hash": snapshot_signature(raw),
             "exported": export,
             "captured_at_utc": raw.get("captured_at_utc"),
             "cache_age_seconds": data.get("_cache_age_seconds"),
@@ -508,3 +548,5 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
         "paper": summarize_paper_trading(limit=40),
         "track_record": track_record,
     }
+    snapshot["audit"]["snapshot_hash"] = native_content_hash(snapshot)
+    return snapshot

@@ -38,11 +38,13 @@ final class EngineProcess {
     private var outputPipe: Pipe?
     private var parentChannel: Pipe?
     private let diagnostics = EngineStartupDiagnostics()
+    private let onEvent: (@Sendable (EngineEvent) -> Void)?
     private let repoRoot: URL
     private let packagesOverride: URL?
     private(set) var stopRequested = false
 
-    init(repoRoot: URL, packagesOverride: URL? = nil) {
+    init(repoRoot: URL, packagesOverride: URL? = nil, onEvent: (@Sendable (EngineEvent) -> Void)? = nil) {
+        self.onEvent = onEvent
         self.repoRoot = repoRoot
         self.packagesOverride = packagesOverride
     }
@@ -97,6 +99,7 @@ final class EngineProcess {
             "USER": inherited["USER"] ?? NSUserName(),
             "LOGNAME": inherited["LOGNAME"] ?? NSUserName(),
             "NEXUS_ROOT": repoRoot.path,
+            "NEXUS_ENGINE_EVENTS": "1",
         ]
         for key in ["FRED_API_KEY", "NEWSAPI_KEY", "NEXUS_CALENDAR_BLOCK_HOURS", "NO_PROXY"] {
             if let value = inherited[key], !value.isEmpty {
@@ -108,10 +111,10 @@ final class EngineProcess {
         let lifetime = Pipe()
         process.standardInput = lifetime
         diagnostics.reset()
-        pipe.fileHandleForReading.readabilityHandler = { [diagnostics] handle in
+        pipe.fileHandleForReading.readabilityHandler = { [diagnostics, onEvent] handle in
             let data = handle.availableData
             if data.isEmpty { handle.readabilityHandler = nil; return }
-            diagnostics.consume(data)
+            for event in diagnostics.consume(data) { onEvent?(event) }
         }
         process.standardOutput = pipe
         process.standardError = pipe
@@ -151,21 +154,36 @@ final class EngineProcess {
     }
 }
 
-/// Solo retiene las fases estáticas del bootstrap, no URLs ni mensajes de fuentes.
-private final class EngineStartupDiagnostics: @unchecked Sendable {
+enum EngineEvent: Equatable, Sendable {
+    case phase(String?)
+    case ready
+}
+
+/// Solo reconoce eventos de un vocabulario cerrado. Ninguna línea se ejecuta.
+final class EngineStartupDiagnostics: @unchecked Sendable {
     private let lock = NSLock()
     private var buffer = ""
     private var lastStage = "Inicializando Python"
     var stage: String { lock.lock(); defer { lock.unlock() }; return lastStage }
     func reset() { lock.lock(); defer { lock.unlock() }; buffer = ""; lastStage = "Inicializando Python" }
-    func consume(_ data: Data) {
+    func consume(_ data: Data) -> [EngineEvent] {
+        var result = [EngineEvent]()
         lock.lock(); defer { lock.unlock() }
         buffer += String(decoding: data, as: UTF8.self)
         while let newline = buffer.firstIndex(of: "\n") {
             let line = String(buffer[..<newline])
             buffer.removeSubrange(...newline)
             if line.hasPrefix("[engine] ") { lastStage = String(line.dropFirst(9)) }
+            if line == "[nexus] ready" { result.append(.ready) }
+            if line.hasPrefix("[nexus] phase:") {
+                let phase = String(line.dropFirst("[nexus] phase:".count))
+                if phase == "idle" { result.append(.phase(nil)) }
+                else if ["market", "companies", "pe", "fred", "gold", "cache", "news", "calendar", "decision", "report"].contains(phase) {
+                    result.append(.phase(phase))
+                }
+            }
         }
         if buffer.count > 2048 { buffer = "" }
+        return result
     }
 }

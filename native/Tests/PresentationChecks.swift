@@ -55,6 +55,7 @@ import Darwin
         await store.load(ticker: "SMH", interval: .oneDay, range: .threeMonths, fallback: [], benchmark: [])
         precondition(calls == 2)
         try await verifyChartCacheAndVisibility()
+        try await verifyVersionedReads(fixturePath: CommandLine.arguments[1])
         try await verifyEngineOwnershipPolicy()
         try await verifyEngineProbeAndWrites()
         try await verifyBusyEngineHandling(fixturePath: CommandLine.arguments[1])
@@ -129,6 +130,70 @@ import Darwin
         precondition(!store.state(for: "AAPL", interval: .oneDay, range: .threeMonths,
                                   fallback: [], benchmark: []).loading)
         print("Chart cache checks passed: LRU, visible concurrent refresh, shared cancellation")
+    }
+
+    @MainActor private static func verifyVersionedReads(fixturePath: String) async throws {
+        let setup = URLSessionConfiguration.ephemeral
+        setup.protocolClasses = [BusyResponseFixture.self]
+        let client = NexusAPIClient(configuration: setup)
+        let body = try String(contentsOfFile: fixturePath, encoding: .utf8)
+        let current = try NexusAPIClient.decodeNativeSnapshot(Data(body.utf8))
+        let hash = current.audit!.snapshotHash!
+        let version = #"{"building":false,"snapshot_hash":"\#(hash)"}"#
+        BusyResponseFixture.reset(queue: [.http(200, version, [:])])
+        let same = try await client.fetchChangedSnapshot(currentHash: hash)
+        precondition(same == nil)
+        precondition(BusyResponseFixture.requests == ["GET /api/native/version"])
+        BusyResponseFixture.reset(queue: [.http(200, version, [:]), .http(200, body, [:])])
+        let newer = try await client.fetchChangedSnapshot(currentHash: "old")
+        precondition(newer?.audit?.snapshotHash == hash)
+        precondition(BusyResponseFixture.requests == ["GET /api/native/version", "GET /api/native?cached_only=true"])
+        precondition(!PresentationPolicy.shouldPublish(current, replacing: current))
+        precondition(PresentationPolicy.shouldPublish(current, replacing: nil))
+        BusyResponseFixture.reset(queue: [.http(200, version, [:]), .http(204, "", [:])])
+        let invalidated = try await client.fetchChangedSnapshot(currentHash: "old")
+        precondition(invalidated == nil)
+        let parser = EngineStartupDiagnostics()
+        let first = parser.consume(Data("[nexus] phase:com".utf8))
+        let second = parser.consume(Data("panies\n[nexus] ignore me\n[nexus] ready\n".utf8))
+        precondition(first.isEmpty && second == [.phase("companies"), .ready])
+
+        // Hijo real con uvicorn sintético: evento por tubería → GET de la versión
+        // → lectura sin reconstrucción → nuevo valor en el mismo store de la app.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nexus-event-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try """
+        import os
+        def run(module, **kwargs):
+            assert os.environ["NEXUS_ENGINE_EVENTS"] == "1"
+            print("[nexus] ready", flush=True)
+        """.write(to: root.appendingPathComponent("uvicorn.py"), atomically: true, encoding: .utf8)
+        let store = NexusStore(client: client, root: root, startsAutomatically: false)
+        var old = try JSONSerialization.jsonObject(with: Data(body.utf8)) as! [String: Any]
+        old["audit"] = ["snapshot_hash":"old"]
+        old["captured_at_utc"] = "2026-01-07T12:00:00Z"
+        store.snapshot = try NexusAPIClient.decodeNativeSnapshot(JSONSerialization.data(withJSONObject: old))
+        store.lastReceivedAt = Date()
+        let health = #"{"service":"nexus","code_stale":false,"project_root":"\#(root.path)"}"#
+        BusyResponseFixture.reset(queue: [.http(200, health, [:]), .http(200, version, [:]), .http(200, body, [:])])
+        let process = EngineProcess(repoRoot: root, packagesOverride: root) { event in
+            if event == .ready { Task { @MainActor in await store.receiveExternalSnapshot() } }
+        }
+        defer { process.terminate(); store.shutdownOwnedEngine() }
+        let deadline = ContinuousClock.now + .seconds(5)
+        try process.start()
+        while store.snapshot?.audit?.snapshotHash != hash, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        precondition(store.snapshot?.audit?.snapshotHash == hash)
+        precondition(BusyResponseFixture.requests == ["GET /api/health", "GET /api/native/version", "GET /api/native?cached_only=true"])
+        let lastReceipt = store.lastReceivedAt
+        BusyResponseFixture.reset(queue: [.http(200, health, [:]), .http(200, version, [:])])
+        await store.receiveExternalSnapshot()
+        precondition(store.lastReceivedAt == lastReceipt && BusyResponseFixture.requests.count == 2)
+        print("Evento del hijo → lectura cambiada en <5 s; la misma huella no descarga ni reemplaza el snapshot")
+
     }
 
     @MainActor private static func verifyEngineOwnershipPolicy() async throws {

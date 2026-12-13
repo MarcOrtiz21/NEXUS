@@ -12,6 +12,9 @@ final class NexusStore: ObservableObject {
     @Published private(set) var manualRefreshNotice: String?
     @Published var engineStatus: String = "Buscando motor…"
     @Published var autoRefresh = true
+    @Published private(set) var enginePhase: String?
+    private var checkingVersion = false
+    private var pendingVersionCheck = false
     /// Fecha real de los datos del snapshot (no la hora de recepción HTTP).
     @Published var lastRefresh: Date?
     /// Fecha de captura declarada por el servidor (`captured_at_utc`).
@@ -24,7 +27,8 @@ final class NexusStore: ObservableObject {
     @Published var watchlist: [String] = []
     @Published var showSettings = false
 
-    private let client = NexusAPIClient()
+    private let client: NexusAPIClient
+    private let startsAutomatically: Bool
     private var engine: EngineProcess?
     private var timer: Timer?
     private let refreshCoordinator = SnapshotRefreshCoordinator()
@@ -37,8 +41,12 @@ final class NexusStore: ObservableObject {
     private var wakeObserver: NSObjectProtocol?
     private let repoRoot: URL
 
-    init() {
-        if let configuredRoot = ProcessInfo.processInfo.environment["NEXUS_ROOT"],
+    init(client: NexusAPIClient = NexusAPIClient(), root: URL? = nil, startsAutomatically: Bool = true) {
+        self.client = client
+        self.startsAutomatically = startsAutomatically
+        if let root {
+            self.repoRoot = root
+        } else if let configuredRoot = ProcessInfo.processInfo.environment["NEXUS_ROOT"],
            FileManager.default.fileExists(atPath: configuredRoot) {
             self.repoRoot = URL(fileURLWithPath: configuredRoot, isDirectory: true)
         } else if let bundledRootFile = Bundle.main.url(
@@ -62,7 +70,7 @@ final class NexusStore: ObservableObject {
                 .deletingLastPathComponent()
                 .deletingLastPathComponent()
         }
-        Task { await bootstrap() }
+        if startsAutomatically { Task { await bootstrap() } }
     }
 
     func bootstrap() async {
@@ -92,6 +100,7 @@ final class NexusStore: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.autoRefresh else { return }
+                await self.receiveExternalSnapshot()
                 let elapsed = self.lastRefresh.map { Date().timeIntervalSince($0) } ?? .infinity
                 if elapsed > self.refreshIntervalSeconds || self.snapshotIsBehind {
                     await self.refresh(persist: true, automatic: true)
@@ -167,22 +176,54 @@ final class NexusStore: ObservableObject {
 
     private func applySnapshot(_ nextSnapshot: NativeSnapshot, receivedAt: Date = Date()) {
         let previous = snapshot
-        NexusNotificationCenter.shared.notifyIfNeeded(previous: previous, current: nextSnapshot)
-        var refreshTransaction = Transaction()
-        refreshTransaction.disablesAnimations = true
-        withTransaction(refreshTransaction) {
-            snapshot = nextSnapshot
-            watchlist = nextSnapshot.watchlist ?? watchlist
+        if PresentationPolicy.shouldPublish(nextSnapshot, replacing: previous) {
+            NexusNotificationCenter.shared.notifyIfNeeded(previous: previous, current: nextSnapshot)
+            var refreshTransaction = Transaction()
+            refreshTransaction.disablesAnimations = true
+            withTransaction(refreshTransaction) {
+                snapshot = nextSnapshot
+                watchlist = nextSnapshot.watchlist ?? watchlist
+            }
+            NotificationCenter.default.post(name: .nexusSnapshotDidRefresh, object: nil)
         }
         applyRefreshInterval(nextSnapshot.settings?.refreshIntervalSeconds)
         lastCapturedAt = PresentationPolicy.parseSnapshotDate(nextSnapshot.capturedAtUtc)
         lastRefresh = PresentationPolicy.snapshotDataDate(for: nextSnapshot)
         lastReceivedAt = receivedAt
-        NotificationCenter.default.post(name: .nexusSnapshotDidRefresh, object: nil)
         errorMessage = nil
         lastFailedRefresh = nil
         ambiguousRefreshBaseline = nil
         engineStatus = "Motor OK · :8765"
+    }
+
+    /// Una notificación del hijo nunca basta para confiar en el puerto.
+    /// Se descartan lecturas solapadas con refrescos o recuperaciones ambiguas.
+    func receiveExternalSnapshot() async {
+        guard autoRefresh, !isShuttingDown, lastReceivedAt != nil, !refreshCoordinator.isRecovering else { return }
+        guard !loading && !checkingVersion else {
+            pendingVersionCheck = true
+            return
+        }
+        checkingVersion = true
+        defer {
+            checkingVersion = false
+            drainPendingVersionCheck()
+        }
+        let priorReceipt = lastReceivedAt
+        guard let probe = try? await probeEngine(), disposition(for: probe) == .reuse,
+              let candidate = try? await client.fetchChangedSnapshot(currentHash: snapshot?.audit?.snapshotHash),
+              let received = PresentationPolicy.parseSnapshotDate(candidate.capturedAtUtc),
+              !isShuttingDown, !Task.isCancelled, !loading, autoRefresh,
+              !refreshCoordinator.isRecovering, priorReceipt == lastReceivedAt,
+              lastCapturedAt.map({ received >= $0 }) ?? true else { return }
+        if case .ambiguousFullRefresh = lastFailedRefresh { return }
+        applySnapshot(candidate)
+    }
+
+    private func drainPendingVersionCheck() {
+        guard pendingVersionCheck, !loading, !checkingVersion, !isShuttingDown else { return }
+        pendingVersionCheck = false
+        Task { [weak self] in await self?.receiveExternalSnapshot() }
     }
 
     private func probeEngine() async throws -> EngineProbe {
@@ -231,7 +272,15 @@ final class NexusStore: ObservableObject {
         }
 
         engineStatus = "Arrancando motor Python…"
-        let process = EngineProcess(repoRoot: repoRoot)
+        let process = EngineProcess(repoRoot: repoRoot) { [weak self] event in
+            Task { @MainActor in
+                guard let self, !self.isShuttingDown else { return }
+                switch event {
+                case .phase(let phase): self.enginePhase = phase
+                case .ready: await self.receiveExternalSnapshot()
+                }
+            }
+        }
         do {
             try process.start()
         } catch {
@@ -330,7 +379,7 @@ final class NexusStore: ObservableObject {
 
     private func performAmbiguousRetry(_ attempt: AmbiguousRefreshAttempt) async {
         loading = true
-        defer { loading = false }
+        defer { loading = false; drainPendingVersionCheck() }
         let check = await checkAmbiguousAttempt(attempt)
         guard !isShuttingDown, !Task.isCancelled else { return }
         switch PresentationPolicy.resolveAmbiguousRetry(
@@ -389,7 +438,7 @@ final class NexusStore: ObservableObject {
     private func performRefresh(persist: Bool, automatic: Bool = false) async {
         if errorMessage == Self.timeoutRecoveryPendingMessage { errorMessage = nil }
         loading = true
-        defer { loading = false }
+        defer { loading = false; drainPendingVersionCheck() }
         let baseline = snapshot
         let attemptID = persist ? UUID() : nil
         var attemptStartedAt: Date?
@@ -507,7 +556,7 @@ final class NexusStore: ObservableObject {
         let nextInterval = TimeInterval(configured)
         if nextInterval != refreshIntervalSeconds {
             refreshIntervalSeconds = nextInterval
-            startTimer()
+            if startsAutomatically { startTimer() }
         }
     }
 
