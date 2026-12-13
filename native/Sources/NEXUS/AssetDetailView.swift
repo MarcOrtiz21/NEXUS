@@ -445,7 +445,7 @@ struct AssetDetailView: View {
 
     private var snapshotMetricsCaption: some View {
         let layer = store.snapshot?.freshness?.layers?.first { $0.key == (company == nil ? "market" : "companies") }
-        return Text("Capa \(layer?.label ?? "Mercado") · referencia \(layer?.asOf ?? "sin fecha") · \(layer?.status ?? "UNKNOWN") · \(layer?.ageLabel ?? "sin edad"). El gráfico se descarga por separado y puede tener otra fecha; sus velas no recalculan este score.")
+        return Text("Capa \(layer?.label ?? "Mercado") · referencia \(layer?.asOf ?? "sin fecha") · \(PresentationPolicy.statusLabel(layer?.status)) · \(layer?.ageLabel ?? "sin edad"). El gráfico se descarga por separado y puede tener otra fecha; sus velas no recalculan este score.")
             .font(.caption2).foregroundStyle(NexusTheme.muted)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -507,7 +507,7 @@ struct AssetDetailView: View {
             let companyLayer = store.snapshot?.freshness?.layers?.first { $0.key == "companies" }
             let companyDetail = PresentationPolicy.companiesFreshnessSummary(layer: companyLayer)
                 ?? (companyLayer?.ageLabel ?? "sin fecha")
-            Text("Datos del cesto: \(companyLayer?.status ?? "UNKNOWN") · \(companyDetail). No es una cotización en tiempo real.")
+            Text("Datos del cesto: \(PresentationPolicy.statusLabel(companyLayer?.status)) · \(companyDetail). No es una cotización en tiempo real.")
                 .font(.caption2).foregroundStyle(NexusTheme.muted)
 
             HStack(spacing: 8) {

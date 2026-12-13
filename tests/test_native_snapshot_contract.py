@@ -35,7 +35,8 @@ def fixture_json() -> str:
     raw = {
         "captured_at_utc": CAPTURED_AT,
         "status_value": "BLOCKED",
-        "alerts": ["Alerta sintética"],
+        "alerts": ["⚠️ VIX ELEVADO: 19,5.", "🛑 CALENDARIO: CPI · evento de prueba (2026-01-08T16:00:00+00:00) "
+                   "(fuente: fred_release, confianza: HIGH, bloqueo 6h)."],
         # Un cálculo antiguo del motor no debe filtrarse al informe nuevo.
         "track_record": {"forward_days": 5, "samples": [{"score": 99}]},
         "calendar": {
@@ -143,6 +144,20 @@ def fixture_json() -> str:
 
 
 class NativeSnapshotFixtureTests(unittest.TestCase):
+    def test_alerts_are_structured_and_do_not_change_the_underlying_signal(self):
+        result = json.loads(fixture_json())
+        self.assertEqual(result["global_market_labels"]["Espana"], "España")
+        self.assertEqual(result["global_market_labels"]["Japon"], "Japón")
+        self.assertEqual(result["alerts"][0]["level"], "warning")
+        calendar = result["alerts"][1]
+        self.assertEqual(set(calendar), {"level", "title", "detail", "when_utc", "source"})
+        self.assertEqual(calendar["when_utc"], "2026-01-08T16:00:00+00:00")
+        self.assertEqual(calendar["title"], "CPI · evento de prueba")
+        self.assertNotIn("HIGH", calendar["detail"])
+        self.assertNotIn("🛑", calendar["title"])
+        self.assertEqual(result["decision"]["score"], 58)
+        self.assertFalse(result["session_plan"]["allows_entry"])
+
     def test_python_output_matches_swift_fixture(self):
         # Comparar el JSON canónico también distingue true de 1 (iguales en Python).
         self.assertMultiLineEqual(

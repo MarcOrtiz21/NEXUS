@@ -294,14 +294,16 @@ struct StatusChipView: View {
     let chip: StatusChip?
 
     var body: some View {
-        Text(chip?.label ?? "—")
+        let title = PresentationPolicy.statusLabel(chip?.status, fallback: chip == nil ? "Sin datos" : "Sin confirmar")
+        Text(title)
+            .help(chip?.label ?? "")
             .font(.caption.weight(.bold))
             .foregroundStyle(NexusTheme.toneColor(chip?.tone))
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(NexusTheme.toneColor(chip?.tone).opacity(0.16))
             .clipShape(Capsule())
-            .accessibilityLabel("Estado \(chip?.label ?? "desconocido")")
+            .accessibilityLabel("Estado \(title)")
     }
 }
 

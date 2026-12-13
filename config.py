@@ -225,6 +225,12 @@ GLOBAL_MARKET_TICKERS = {
     "Asia_EM": "AAXJ",
 }
 
+# Claves de cálculo estables, rótulos acentuados solo para presentación.
+GLOBAL_MARKET_LABELS = {
+    "Europa": "Europa", "Espana": "España", "Japon": "Japón",
+    "China": "China", "Asia_EM": "Asia emergente",
+}
+
 # ─── Umbrales macro (PE / M2 / CPI / curva) ───
 YIELD_CURVE_INVERSION_THRESHOLD = -0.2   # 2Y-10Y spread (%)
 YIELD_CURVE_FLAT_THRESHOLD = 0.5

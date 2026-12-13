@@ -133,13 +133,39 @@ struct SnapshotAudit: Codable, Equatable {
     }
 }
 
+struct NativeAlert: Codable {
+    let level: String
+    let title: String
+    let detail: String?
+    let whenUtc: String?
+    let source: String?
+    enum CodingKeys: String, CodingKey {
+        case level, title, detail, source
+        case whenUtc = "when_utc"
+    }
+
+    init(from decoder: Decoder) throws {
+        // Durante una actualización de la app puede seguir activo un motor anterior.
+        if let old = try? decoder.singleValueContainer().decode(String.self) {
+            level = "info"; title = old; detail = nil; whenUtc = nil; source = nil
+            return
+        }
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        level = try values.decodeIfPresent(String.self, forKey: .level) ?? "info"
+        title = try values.decode(String.self, forKey: .title)
+        detail = try values.decodeIfPresent(String.self, forKey: .detail)
+        whenUtc = try values.decodeIfPresent(String.self, forKey: .whenUtc)
+        source = try values.decodeIfPresent(String.self, forKey: .source)
+    }
+}
+
 struct NativeSnapshot: Codable {
     let schema: String?
     let capturedAtUtc: String?
     let audit: SnapshotAudit?
     let settings: NativeSettings?
     let status: String?
-    let alerts: [String]?
+    let alerts: [NativeAlert]?
     let statusChip: StatusChip?
     let blockBanner: BlockBanner?
     let decision: Decision?
@@ -148,6 +174,7 @@ struct NativeSnapshot: Codable {
     let market: [String: FlexibleDouble]?
     let assets: [String: AssetMetrics]?
     let globalMarkets: [String: AssetMetrics]?
+    let globalMarketLabels: [String: String]?
     let forex: ForexBlock?
     let gold: GoldBlock?
     let news: NewsBlock?
@@ -180,6 +207,7 @@ struct NativeSnapshot: Codable {
         case blockBanner = "block_banner"
         case decision, rotation, calendar, market, assets, forex, gold, news, history, comparison, paper, intelligence, watchlist, sparklines, freshness
         case globalMarkets = "global_markets"
+        case globalMarketLabels = "global_market_labels"
         case historyPeriods = "history_periods"
         case rankingDelta = "ranking_delta"
         case assetRanking = "asset_ranking"

@@ -10,7 +10,9 @@ import hashlib
 import json
 import logging
 
+from config import GLOBAL_MARKET_LABELS
 from engine_status import enter_phase
+from native_alerts import native_alerts
 from datetime import datetime, timezone
 from typing import Any, Dict
 
@@ -238,6 +240,8 @@ def native_content_hash(snapshot: Dict[str, Any]) -> str:
         "status", "decision", "settings", "watchlist", "market", "assets", "global_markets",
         "forex", "rotation", "calendar", "block_banner", "session_plan", "track_record",
     )}
+    content["alerts"] = [{k: v for k, v in row.items() if k != "when_utc"}
+                         for row in (snapshot.get("alerts") or []) if isinstance(row, dict)]
     content["layers"] = (snapshot.get("freshness") or {}).get("layers")
     content["news"] = [{k: v for k, v in row.items() if k != "captured_at"}
                        for row in (snapshot.get("news") or {}).get("items", []) if isinstance(row, dict)]
@@ -424,7 +428,7 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
             "cache_age_seconds": data.get("_cache_age_seconds"),
         },
         "status": raw.get("status_value"),
-        "alerts": (raw.get("alerts") or [])[:16],
+        "alerts": native_alerts(raw),
         "status_chip": _status_chip(str(raw.get("status_value")), calendar, decision),
         "block_banner": _block_banner(calendar, str(raw.get("status_value")), decision),
         "decision": decision,
@@ -498,6 +502,7 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
         },
         "assets": data.get("Assets") or {},
         "global_markets": data.get("GlobalMarkets") or {},
+        "global_market_labels": GLOBAL_MARKET_LABELS,
         "forex": {
             "EURUSD": fx,
             "signal": fx_sig,

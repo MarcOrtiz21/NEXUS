@@ -236,7 +236,7 @@ struct GoldRevisionCard: View {
                             HStack {
                                 Text("\(series.label ?? "Serie") · \(series.unit ?? "")").fontWeight(.semibold)
                                 Spacer()
-                                Text(series.status == "OK" ? "ALFRED" : series.status == "STALE" ? "CACHÉ CADUCADA" : "SIN DATOS")
+                                Text(series.status == "OK" ? "ALFRED" : PresentationPolicy.statusLabel(series.status))
                                     .foregroundStyle(series.status == "OK" ? NexusTheme.accent : NexusTheme.warn)
                             }
                             ForEach(series.observations ?? []) { observation in

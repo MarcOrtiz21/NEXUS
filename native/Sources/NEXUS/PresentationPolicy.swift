@@ -1,6 +1,25 @@
 import Foundation
 
 enum PresentationPolicy {
+    private static let labels = [
+        "BLOCKED": "Pausado por evento", "HEALTHY": "En orden", "PANIC": "Pánico",
+        "STALE": "Caducado", "UNKNOWN": "Sin confirmar", "PARTIAL": "Cobertura parcial",
+        "OK": "Al día", "FRESH": "Al día", "CACHED": "En caché", "CACHE": "En caché",
+        "MISSING": "Sin datos", "INVALID": "Dato no válido", "ERROR": "Error de fuente",
+        "SKIPPED": "Sin consultar", "DISABLED": "Desactivado", "CAUTION": "Precaución",
+        "READY": "Disponible", "ARCHIVED": "Archivo", "PERIODIC": "Semestral",
+        "NEUTRAL": "Neutral", "BULLISH": "Alcista", "BEARISH": "Bajista", "MIXED": "Mixto",
+        "HIGH": "Alta", "MEDIUM": "Media", "LOW": "Baja", "ALTA": "Alta", "MEDIA": "Media", "BAJA": "Baja",
+        "FRED_RELEASE": "Calendario FRED", "FED_FOMC_CALENDAR": "Reserva Federal",
+        "ECB_MEETING_CALENDAR": "BCE", "ESTIMADO_MANUAL": "Estimación manual",
+        "NEXUS": "NEXUS", "CALENDAR": "Calendario", "NEWS": "Noticias",
+    ]
+
+    static func statusLabel(_ code: String?, fallback: String = "Sin confirmar") -> String {
+        guard let code else { return fallback }
+        return labels[code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()] ?? fallback
+    }
+
     /// En Resumen, la columna de apoyo no crece indefinidamente con la ventana.
     /// `width` ya excluye los márgenes de la página y el hueco entre columnas.
     static func overviewSidebarWidth(availableWidth width: CGFloat) -> CGFloat? {

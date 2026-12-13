@@ -1121,7 +1121,7 @@ struct ForexGoldView: View {
                     help: "Las reservas son saldos oficiales de cobertura parcial. La presión negociada GLD es un proxy de precio y volumen; las tenencias físicas son toneladas publicadas por el fondo, disponibles desde la sesión siguiente."
                 )
                 Spacer(minLength: 8)
-                Text(official?.status == "PARTIAL" ? "COBERTURA PARCIAL" : (official?.status ?? "PENDIENTE"))
+                Text(PresentationPolicy.statusLabel(official?.status, fallback: "Pendiente"))
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(official?.status == "PARTIAL" ? NexusTheme.warn : NexusTheme.muted)
                     .padding(.horizontal, 9)
@@ -1156,7 +1156,7 @@ struct ForexGoldView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(reserve.label ?? "Autoridad")
                                         .font(.subheadline.weight(.semibold))
-                                    Text("Corte \(reserve.asOf ?? "—") · \(reserveStatusLabel(reserve.status))")
+                                    Text("Corte \(reserve.asOf ?? "—") · \(PresentationPolicy.statusLabel(reserve.status))")
                                         .font(.caption2)
                                         .foregroundStyle(["STALE", "ARCHIVED", "PERIODIC"].contains(reserve.status ?? "") ? NexusTheme.warn : NexusTheme.muted)
                                     if let releaseDate = reserve.releaseDate {
@@ -1264,7 +1264,7 @@ struct ForexGoldView: View {
                     .font(.caption.weight(.bold))
                     .foregroundStyle(NexusTheme.accent)
                 Spacer()
-                Text(holdings?.status == "STALE" ? "CACHÉ" : (available ? "DATO DEL FONDO" : "SIN DATO"))
+                Text(PresentationPolicy.statusLabel(holdings?.status, fallback: "Sin datos"))
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(holdings?.status == "OK" ? NexusTheme.good : NexusTheme.warn)
             }
@@ -2679,14 +2679,5 @@ struct ChartPlotTapOverlay: View {
                         }
                 )
         }
-    }
-}
-
-fileprivate func reserveStatusLabel(_ status: String?) -> String {
-    switch status {
-    case "STALE": return "CACHÉ"
-    case "ARCHIVED": return "ARCHIVO"
-    case "PERIODIC": return "SEMESTRAL"
-    default: return status ?? "—"
     }
 }

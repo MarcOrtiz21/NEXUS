@@ -398,7 +398,7 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Verificado en 3B.** `PresentationPolicy.staleReadingPresentation(for:isRefreshing:)` usa únicamente `decision.actionable == false`: en Resumen atenúa la tarjeta y el plan, oculta «SI SE ABRE», conserva el aviso de calendario si está activo y muestra el motivo del motor cuando no hay fecha («Vigencia de mercado sin confirmar»). Verificado con fixtures en `NativeSnapshotContractChecks.swift` y `PresentationChecks.swift`. No se ha hecho inspección visual en la app instalada.
 
-### [ ] 31. Códigos internos y textos técnicos a la vista · `CÓDIGO`
+### [x] 31. Códigos internos y textos técnicos a la vista · `CÓDIGO`
 
 **Qué pasa.** Se muestran tal cual `BLOCKED`, `HEALTHY`, `PANIC`, `STALE`, `UNKNOWN`, `PARTIAL` (`_status_chip` en `native_api.py` ~L125; `StatusChipView`; pulso de noticias en `GlobalReportViews.swift` ~L500; inspector en `AssetDetailView.swift` ~L447). Las alertas llegan como una frase con emoji, hora en UTC ISO y jerga («fuente: fred_release, confianza: HIGH»). Regiones sin acentos: «Espana», «Japon».
 
@@ -408,6 +408,8 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 3. Nombres de región para mostrar separados de las claves (`config.py`).
 
 **Hecho cuando.** Búsqueda en `native/Sources` sin códigos en mayúsculas dentro de `Text(`; test del formato de alertas.
+
+**Verificado (#31).** Estados y sentimiento con rótulos legibles, regiones separadas de las claves y avisos estructurados en Informe con icono y fecha local; el cálculo conserva sus alertas originales. Contrato Python/Swift (incluido formato antiguo), búsqueda de códigos en Text y compilación release.
 
 ### [ ] 32. La antigüedad de los datos se corta en la cabecera · `CÓDIGO` + captura
 

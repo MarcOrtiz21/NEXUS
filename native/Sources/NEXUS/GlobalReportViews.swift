@@ -31,7 +31,9 @@ struct GlobalView: View {
     }
 
     private var regionalKeys: [(title: String, key: String)] {
-        [("Europa", "Europa"), ("España (IBEX)", "Espana"), ("Japón", "Japon"), ("China", "China"), ("Asia emergente", "Asia_EM")]
+        let names = store.snapshot?.globalMarketLabels ?? [:]
+        return [("Europa", "Europa"), ("España", "Espana"), ("Japón", "Japon"), ("China", "China"), ("Asia emergente", "Asia_EM")]
+            .map { fallback, id in ((names[id] ?? fallback) + (id == "Espana" ? " (IBEX)" : ""), id) }
     }
 
     private var rankedRegions: [(title: String, key: String, asset: AssetMetrics?)] {
@@ -418,7 +420,7 @@ struct ReportView: View {
                     NexusSectionHeader(title: "Riesgos")
                     NexusKVRow(label: "VIX", value: GlobalViewRiskLabel(vix: store.snapshot?.market?["VIX"]?.value), tone: NexusTheme.toneColor(store.snapshot?.status))
                     NexusKVRow(label: "Bloqueo", value: store.snapshot?.calendar?.shouldBlock == true ? "Activo" : "Libre")
-                    NexusKVRow(label: "Noticias", value: store.snapshot?.news?.sentiment?.dominant ?? "—")
+                    NexusKVRow(label: "Noticias", value: PresentationPolicy.statusLabel(store.snapshot?.news?.sentiment?.dominant, fallback: "Sin datos"))
                     Text("Un bloqueo o VIX elevado anula entradas aunque el score técnico sea alto.")
                         .font(.caption2)
                         .foregroundStyle(NexusTheme.muted)
@@ -427,6 +429,7 @@ struct ReportView: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             scoreBreakdownCard
+            alertsCard
             changesCard
             VStack(alignment: .leading, spacing: 8) {
                 NexusSectionHeader(title: "Próximas condiciones de reevaluación")
@@ -438,6 +441,56 @@ struct ReportView: View {
                     .foregroundStyle(NexusTheme.muted)
             }
             .nexusCard()
+        }
+    }
+
+    @ViewBuilder private var alertsCard: some View {
+        if let alerts = store.snapshot?.alerts, !alerts.isEmpty {
+            DisclosureGroup("Avisos de la evaluación (\(alerts.count))") {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(alerts.enumerated()), id: \.offset) { _, alert in
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: alertIcon(alert.level))
+                                .accessibilityLabel(alertLabel(alert.level))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(alert.title).font(.subheadline.weight(.semibold))
+                                if let detail = alert.detail, !detail.isEmpty {
+                                    Text(detail).font(.caption).foregroundStyle(NexusTheme.muted)
+                                }
+                                HStack {
+                                    Text(PresentationPolicy.statusLabel(alert.source, fallback: "Evaluación"))
+                                    if let date = PresentationPolicy.parseSnapshotDate(alert.whenUtc) {
+                                        Text(date, format: .dateTime.day().month().hour().minute())
+                                    }
+                                }
+                                .font(.caption).foregroundStyle(NexusTheme.muted)
+                            }
+                            Spacer()
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, 8)
+            }
+            .nexusCard()
+        }
+    }
+
+    private func alertIcon(_ level: String) -> String {
+        switch level {
+        case "critical": return "exclamationmark.octagon.fill"
+        case "warning": return "exclamationmark.triangle"
+        case "positive": return "checkmark.circle"
+        default: return "info.circle"
+        }
+    }
+
+    private func alertLabel(_ level: String) -> String {
+        switch level {
+        case "critical": return "Riesgo elevado"
+        case "warning": return "Precaución"
+        case "positive": return "Señal favorable"
+        default: return "Información"
         }
     }
 
@@ -541,7 +594,7 @@ struct ReportOverviewContent: View {
         return VStack(alignment: .leading, spacing: 6) {
             NexusSectionHeader(title: "Pulso de noticias")
             HStack(alignment: .firstTextBaseline) {
-                Text(sentiment?.dominant ?? "Neutral")
+                Text(PresentationPolicy.statusLabel(sentiment?.dominant, fallback: "Sin datos"))
                     .font(.headline.weight(.bold))
                     .foregroundStyle(NexusTheme.toneColor(sentiment?.dominant))
                 Spacer()
@@ -660,7 +713,7 @@ struct ReportOverviewContent: View {
             NexusSectionHeader(title: "Riesgos")
             NexusKVRow(label: "VIX", value: GlobalViewRiskLabel(vix: store.snapshot?.market?["VIX"]?.value))
             NexusKVRow(label: "Bloqueo", value: store.snapshot?.calendar?.shouldBlock == true ? "Activo" : "Libre")
-            NexusKVRow(label: "Noticias", value: store.snapshot?.news?.sentiment?.dominant ?? "—")
+            NexusKVRow(label: "Noticias", value: PresentationPolicy.statusLabel(store.snapshot?.news?.sentiment?.dominant, fallback: "Sin datos"))
             Text("El bloqueo y el VIX prevalecen sobre la fuerza técnica.")
                 .font(.caption2)
                 .foregroundStyle(NexusTheme.muted)

@@ -1,6 +1,19 @@
 {
   "alerts": [
-    "Alerta sintética"
+    {
+      "detail": "19,5.",
+      "level": "warning",
+      "source": "nexus",
+      "title": "VIX ELEVADO",
+      "when_utc": "2026-01-08T14:00:00+00:00"
+    },
+    {
+      "detail": "Pausa por calendario",
+      "level": "critical",
+      "source": "fixture",
+      "title": "CPI · evento de prueba",
+      "when_utc": "2026-01-08T16:00:00+00:00"
+    }
   ],
   "asset_ranking": [],
   "assets": {
@@ -16,7 +29,7 @@
     "cache_age_seconds": null,
     "captured_at_utc": "2026-01-08T14:00:00+00:00",
     "exported": false,
-    "snapshot_hash": "0570cb85ba746b72103f77c521aeae189b8872acf1dd55e8fc734ff66a296e3f"
+    "snapshot_hash": "a016e91b1121dc4ea13b835daf885f663716f7e78e5801e7172d0f48999f9d14"
   },
   "block_banner": {
     "action_hint": "ESPERAR",
@@ -371,6 +384,13 @@
     "has_prior": true,
     "headline": "Sin cambios relevantes en divisas y oro",
     "summary": "La señal FX se comparará tras la próxima captura persistida. · El sesgo de oro se comparará tras la próxima captura persistida."
+  },
+  "global_market_labels": {
+    "Asia_EM": "Asia emergente",
+    "China": "China",
+    "Espana": "España",
+    "Europa": "Europa",
+    "Japon": "Japón"
   },
   "global_markets": {},
   "gold": {

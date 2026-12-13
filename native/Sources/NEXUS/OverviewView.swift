@@ -426,7 +426,7 @@ struct OverviewView: View {
                 .font(.caption.weight(.bold))
                 .foregroundStyle(NexusTheme.accent)
             HStack(alignment: .firstTextBaseline) {
-                Text(sentiment?.dominant ?? "Neutral")
+                Text(PresentationPolicy.statusLabel(sentiment?.dominant, fallback: "Sin datos"))
                     .font(.title3.weight(.bold))
                     .foregroundStyle(NexusTheme.toneColor(sentiment?.dominant))
                 Spacer()

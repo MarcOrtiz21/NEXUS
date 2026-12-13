@@ -90,7 +90,7 @@ struct NewsView: View {
     private var sentimentSummary: some View {
         HStack(spacing: 8) {
             if let sentiment = store.snapshot?.news?.sentiment {
-                Text("Sesgo: \(sentiment.dominant ?? "—")")
+                Text("Sesgo: \(PresentationPolicy.statusLabel(sentiment.dominant))")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(NexusTheme.toneColor(sentiment.dominant))
                     .help("Interpretación agregada de titulares. No sustituye al score ni a la decisión operativa.")

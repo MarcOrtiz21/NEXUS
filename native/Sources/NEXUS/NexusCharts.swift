@@ -1027,7 +1027,7 @@ struct NexusSparklineCard: View {
         }
         if let status = series.status, let source = series.source {
             let asOf = series.asOf.map { " · última \($0)" } ?? ""
-            items.append(("Datos \(status) · \(source)\(asOf)", NexusTheme.muted))
+            items.append(("Datos: \(PresentationPolicy.statusLabel(status)) · \(source)\(asOf)", NexusTheme.muted))
         }
         if let last = series.points.last {
             let close = last.value.map { String(format: "%.*f", valueDigits, $0) } ?? "—"
@@ -1038,7 +1038,7 @@ struct NexusSparklineCard: View {
             items.append(("Instrumento: \(quote)", NexusTheme.muted))
         }
         if compareSPY, let benchmarkAsOf = series.benchmarkAsOf {
-            items.append(("SPY: \(benchmarkAsOf) · \(series.benchmarkStatus ?? "unknown")", NexusTheme.muted))
+            items.append(("SPY: \(benchmarkAsOf) · \(PresentationPolicy.statusLabel(series.benchmarkStatus))", NexusTheme.muted))
         }
         if PresentationPolicy.denseChart(pointCount: windowedPoints.count, width: Double(contentWidth)) {
             items.append(("Alta densidad: amplía con zoom o reduce el rango para leer velas e indicadores. No se han modificado los datos.", NexusTheme.warn))
