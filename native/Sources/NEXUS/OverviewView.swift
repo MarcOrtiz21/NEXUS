@@ -9,13 +9,7 @@ struct OverviewView: View {
             if store.snapshot == nil {
                 NexusSkeleton(rows: 4)
             } else {
-                if stalePresentation.isActive {
-                    staleReadingStrip
-                }
                 decisionWorkspace
-                if store.snapshot?.rotationAlignment?.conflict == true {
-                    alignmentNotice
-                }
                 ReportOverviewContent()
             }
         }
@@ -23,42 +17,8 @@ struct OverviewView: View {
 
     private var decision: Decision? { store.snapshot?.decision }
     private var plan: SessionPlan? { store.snapshot?.sessionPlan }
-    private var alignment: RotationAlignment? { store.snapshot?.rotationAlignment }
     private var stalePresentation: StaleReadingPresentation {
         PresentationPolicy.staleReadingPresentation(for: store.snapshot, isRefreshing: store.loading)
-    }
-
-    private var staleReadingStrip: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "clock.badge.exclamationmark")
-                .foregroundStyle(NexusTheme.warn)
-            Text(stalePresentation.bannerText)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(NexusTheme.text)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            if stalePresentation.showsProgress {
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("Actualizando…")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(NexusTheme.muted)
-                }
-            } else {
-                NexusActionButton(title: "Actualizar", systemImage: "arrow.clockwise", role: .prominent) {
-                    Task { await store.refresh(persist: true) }
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(NexusTheme.warn.opacity(0.14))
-        .clipShape(RoundedRectangle(cornerRadius: NexusLayout.cardRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: NexusLayout.cardRadius, style: .continuous)
-                .stroke(NexusTheme.warn.opacity(0.45), lineWidth: 1)
-        )
     }
 
     @ViewBuilder
@@ -110,16 +70,6 @@ struct OverviewView: View {
             showsConditionalAllocation: stalePresentation.showsConditionalAllocation
         )
         .opacity(stalePresentation.cardOpacity)
-    }
-
-    private var alignmentNotice: some View {
-        NexusNoticeCard(
-            title: alignment?.title ?? "La operativa no autoriza entradas",
-            detail: alignment?.detail ?? "Rotación es vigilancia, no una orden de compra.",
-            actionTitle: "Ver rotación"
-        ) {
-            store.selected = .rotation
-        }
     }
 
     private var trackThesisCard: some View {
@@ -637,119 +587,95 @@ struct OverviewView: View {
     }
 }
 
-struct BlockBannerView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+struct SessionNoticesView: View {
     @EnvironmentObject private var store: NexusStore
-    let banner: BlockBanner
-    let compact: Bool
-    @State private var remaining: Int
+    let primary: PresentationPolicy.Notice
+    let secondary: [PresentationPolicy.Notice]
     @State private var expanded = false
-
-    init(banner: BlockBanner, compact: Bool = false) {
-        self.banner = banner
-        self.compact = compact
-        _remaining = State(initialValue: banner.countdownSeconds ?? 0)
-    }
+    @State private var remaining = 0
+    private var tint: Color { primary.kind == .block || primary.kind == .dataError ? NexusTheme.bad : NexusTheme.warn }
+    private var hasDetail: Bool { primary.detail != nil || !secondary.isEmpty }
+    private var hasRotation: Bool { primary.kind == .rotation || secondary.contains { $0.kind == .rotation } }
 
     var body: some View {
-        Group {
-            if compact && !expanded {
-                compactBody
-            } else {
-                expandedBody
-            }
-        }
-        .foregroundStyle(.white)
-        .padding(compact && !expanded ? 10 : 14)
-        .background(
-            banner.severity?.uppercased() == "STALE"
-                ? AnyShapeStyle(NexusTheme.warn.opacity(0.84))
-                : AnyShapeStyle(
-                    LinearGradient(
-                        colors: [NexusTheme.bad.opacity(0.82), Color.orange.opacity(0.66)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .task(id: banner.countdownSeconds) {
-            remaining = banner.countdownSeconds ?? 0
-            while remaining > 0 && !Task.isCancelled {
-                do {
-                    try await Task.sleep(nanoseconds: 1_000_000_000)
-                    remaining -= 1
-                } catch {
-                    return
-                }
-            }
-        }
-    }
-
-    private var compactBody: some View {
-        HStack(spacing: 10) {
-            Image(systemName: banner.estimated == true ? "clock.badge.exclamationmark" : "exclamationmark.triangle.fill")
-            Text(banner.title)
-                .font(.subheadline.weight(.bold))
-                .lineLimit(1)
-            Text("· \(banner.actionHint ?? "ESPERAR")")
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-            Spacer()
-            if remaining > 0 {
-                Text(countdownLabel)
-                    .font(.caption.monospacedDigit().weight(.bold))
-            }
-            NexusActionButton(title: "Detalle", role: .onAccent) {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded = true }
-            }
-        }
-    }
-
-    private var expandedBody: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Image(systemName: banner.estimated == true ? "clock.badge.exclamationmark" : "exclamationmark.triangle.fill")
-                Text(banner.title)
-                    .font(.headline)
-                Spacer()
-                if remaining > 0 {
-                    Text(countdownLabel)
-                        .font(.caption.monospacedDigit().weight(.bold))
+            HStack(spacing: 10) {
+                Image(systemName: primary.kind == .stale ? "clock.badge.exclamationmark" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(tint)
+                Text(primary.title)
+                    .font(.subheadline.weight(.bold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if primary.kind == .block && remaining > 0 {
+                    Text(countdownLabel).font(.caption.monospacedDigit().weight(.bold))
                 }
-                if compact {
-                    NexusActionButton(title: "Ocultar", systemImage: "chevron.up", role: .onAccent, helpText: "Contraer aviso") {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded = false }
+                if store.loading && primary.kind == .stale {
+                    ProgressView().controlSize(.small).accessibilityLabel("Actualizando")
+                } else if primary.kind == .dataError && store.errorMessage != nil && store.canRetryRefresh {
+                    NexusActionButton(title: "Reintentar", systemImage: "arrow.clockwise", disabled: store.loading) {
+                        Task { await store.retryLastFailure() }
                     }
+                } else if primary.kind == .stale {
+                    refreshButton
+                }
+                if hasDetail {
+                    NexusActionButton(
+                        title: expanded ? "Ocultar" : (secondary.isEmpty ? "Detalle" : "Detalle (+\(secondary.count))"),
+                        systemImage: expanded ? "chevron.up" : "chevron.down"
+                    ) { expanded.toggle() }
                 }
             }
-            Text(banner.guidance)
-                .font(.subheadline)
-            if banner.estimated == true {
-                Text("La hora es una ventana aproximada (RSS o manual), no un datado FRED.")
-                    .font(.caption)
-                    .opacity(0.9)
-            }
-            if let event = banner.eventTitle {
-                Text("Evento: \(event)")
-                    .font(.caption)
-                    .opacity(0.9)
-            }
-            Text("Sugerencia: \(banner.actionHint ?? "ESPERAR")")
-                .font(.caption.weight(.semibold))
-            HStack(spacing: 8) {
-                NexusActionButton(title: "Ver histórico", systemImage: "chart.xyaxis.line", role: .onAccent) {
-                    store.selected = .history
+            if expanded && hasDetail {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach([primary] + secondary) { notice in
+                            if notice.kind != primary.kind {
+                                Text(notice.title).font(.caption.weight(.bold))
+                            }
+                            if let detail = notice.detail {
+                                Text(detail).font(.caption).foregroundStyle(NexusTheme.muted)
+                            }
+                            if notice.kind == .block && primary.kind != .block && remaining > 0 {
+                                Text("Tiempo para el evento: \(countdownLabel)").font(.caption.monospacedDigit())
+                            }
+                        }
+                        HStack {
+                            if primary.kind != .stale && primary.kind != .dataError { refreshButton }
+                            NexusActionButton(title: "Ver histórico", systemImage: "chart.xyaxis.line") { store.selected = .history }
+                            if hasRotation {
+                                NexusActionButton(title: store.selected == .rotation ? "Ver Resumen" : "Ver rotación") {
+                                    store.selected = store.selected == .rotation ? .overview : .rotation
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                NexusActionButton(
-                    title: "Reevaluar",
-                    systemImage: "arrow.clockwise",
-                    role: .prominent,
-                    disabled: store.loading
-                ) {
-                    Task { await store.refresh(persist: true) }
-                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 182)
             }
+        }
+        .foregroundStyle(NexusTheme.text)
+        .padding(10)
+        .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(tint.opacity(0.48)))
+        .onChange(of: primary.kind) { _, _ in expanded = false }
+        .task(id: store.snapshot?.capturedAtUtc) {
+            let start = store.snapshot?.blockBanner?.countdownSeconds ?? 0
+            let captured = PresentationPolicy.parseSnapshotDate(store.snapshot?.capturedAtUtc) ?? Date()
+            let deadline = captured.addingTimeInterval(Double(start))
+            repeat {
+                remaining = max(0, Int(ceil(deadline.timeIntervalSinceNow)))
+                guard remaining > 0 else { return }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            } while !Task.isCancelled
+        }
+    }
+
+    private var refreshButton: some View {
+        NexusActionButton(title: "Actualizar", systemImage: "arrow.clockwise", disabled: store.loading) {
+            Task { await store.refresh(persist: true) }
         }
     }
 

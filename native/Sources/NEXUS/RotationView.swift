@@ -9,16 +9,6 @@ struct RotationView: View {
 
     var body: some View {
         NexusPage {
-            if store.snapshot?.rotationAlignment?.conflict == true {
-                NexusNoticeCard(
-                    title: store.snapshot?.rotationAlignment?.title ?? "La operativa no autoriza entradas",
-                    detail: store.snapshot?.rotationAlignment?.detail ?? "Esto es vigilancia, no una orden de compra.",
-                    actionTitle: "Ver Resumen"
-                ) {
-                    store.selected = .overview
-                }
-            }
-
             readingCard
 
             NexusResponsiveGrid(wideColumns: 2, mediumColumns: 1) {

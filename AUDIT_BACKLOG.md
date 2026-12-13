@@ -370,13 +370,15 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 ## 4. Pantallas
 
-### [ ] 29. Cuatro avisos distintos para decir «no entrar» · `CÓDIGO` + captura
+### [x] 29. Cuatro avisos distintos para decir «no entrar» · `CÓDIGO` + captura
 
 **Qué pasa.** En Resumen conviven el aviso rojo global (`BlockBannerView`, `ContentView.swift` ~L97), la franja amarilla de error (~L102), la tarjeta principal con «ESPERAR» y el aviso «La operativa no autoriza entradas» (`OverviewView.swift`, `alignmentNotice`).
 
 **Cómo hacerlo.** Un único aviso principal con prioridad fija: error de datos > datos caducados > bloqueo por calendario/sentimiento > conflicto de rotación. Los demás pasan a una línea de detalle desplegable dentro del mismo aviso. Decidir la prioridad en una función pura (`PresentationPolicy.swift`).
 
 **Hecho cuando.** Test de la función de prioridad; capturas a 820, 1280 y 1800 pt con un solo aviso.
+
+**Verificado (#29).** Pruebas de prioridad y deduplicación en `PresentationChecks.swift`. En vistas nativas renderizadas fuera de pantalla con fixture (820/1280/1800 pt), con los cuatro motivos presentes, se ve un solo aviso y «Detalle (+3)». Se conserva la atenuación del plan; no son capturas de la app instalada.
 
 ### [x] 30. Los datos caducados se ven igual que los frescos · captura
 

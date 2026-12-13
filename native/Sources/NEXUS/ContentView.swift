@@ -94,30 +94,14 @@ struct ContentView: View {
 
     private var mainDetailColumn: some View {
         VStack(spacing: 0) {
-            if let banner = store.snapshot?.blockBanner,
-               PresentationPolicy.shouldShowTopBlockBanner(banner, isOverview: store.selected == .overview) {
-                BlockBannerView(banner: banner, compact: true)
+            let notices = PresentationPolicy.notices(
+                for: store.snapshot, error: store.errorMessage ?? store.manualRefreshNotice,
+                isRefreshing: store.loading, includeRotation: store.selected == .overview || store.selected == .rotation
+            )
+            if let primary = notices.first {
+                SessionNoticesView(primary: primary, secondary: Array(notices.dropFirst()))
                     .padding(.horizontal, NexusLayout.pagePadding)
                     .padding(.vertical, 6)
-            }
-            if let message = store.errorMessage ?? store.manualRefreshNotice, !message.isEmpty {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(NexusTheme.warn)
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(NexusTheme.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    if store.errorMessage != nil && store.canRetryRefresh {
-                        NexusActionButton(title: "Reintentar", systemImage: "arrow.clockwise", disabled: store.loading) {
-                            Task { await store.retryLastFailure() }
-                        }
-                    }
-                }
-                .padding(.horizontal, NexusLayout.pagePadding)
-                .padding(.vertical, 8)
-                .background(NexusTheme.warn.opacity(0.12))
             }
             Group {
                 if store.loading && store.snapshot == nil {
@@ -132,19 +116,9 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         NexusEmptyState(
                             title: "Sin datos todavía",
-                            detail: store.errorMessage ?? "El motor no ha devuelto un snapshot. Reintenta; si Yahoo tarda, se usará la última caché local.",
+                            detail: "En cuanto el motor devuelva una lectura, aparecerá aquí.",
                             symbol: "wifi.exclamationmark"
                         )
-                        if store.canRetryRefresh {
-                            NexusActionButton(
-                                title: "Reintentar",
-                                systemImage: "arrow.clockwise",
-                                role: .prominent,
-                                disabled: store.loading
-                            ) {
-                                Task { await store.retryLastFailure() }
-                            }
-                        }
                     }
                     .padding(NexusLayout.pagePadding)
                 } else {

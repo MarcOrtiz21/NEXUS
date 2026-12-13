@@ -1248,7 +1248,7 @@ import Darwin
         precondition(!freshMode.isActive)
         precondition(freshMode.showsConditionalAllocation)
         precondition(freshMode.cardOpacity == 1.0)
-        precondition(PresentationPolicy.shouldShowTopBlockBanner(freshSnap.blockBanner, isOverview: true))
+        precondition(PresentationPolicy.notices(for: freshSnap, error: nil, isRefreshing: false).map(\.kind) == [.block])
 
         // 1. Solo datos caducados (sin bloqueo de calendario): atenúa tarjeta, oculta «si se abre»,
         // muestra franja con fecha y progreso al actualizar, y no duplica el banner superior en Resumen.
@@ -1273,8 +1273,7 @@ import Darwin
         precondition(staleIdle.cardOpacity < 1.0)
         precondition(!staleIdle.showsProgress)
         precondition(staleIdle.bannerText.contains("Datos del 20 oct"))
-        precondition(!PresentationPolicy.shouldShowTopBlockBanner(staleOnly.blockBanner, isOverview: true))
-        precondition(PresentationPolicy.shouldShowTopBlockBanner(staleOnly.blockBanner, isOverview: false))
+        precondition(PresentationPolicy.notices(for: staleOnly, error: nil, isRefreshing: true).map(\.kind) == [.stale])
 
         let staleRefreshing = PresentationPolicy.staleReadingPresentation(for: staleOnly, isRefreshing: true)
         precondition(staleRefreshing.isActive)
@@ -1306,7 +1305,26 @@ import Darwin
         let combined = try NexusAPIClient.decodeNativeSnapshot(JSONSerialization.data(withJSONObject: staleAndCalendar))
         let combinedMode = PresentationPolicy.staleReadingPresentation(for: combined, isRefreshing: false)
         precondition(combinedMode.isActive && !combinedMode.showsConditionalAllocation)
-        precondition(PresentationPolicy.shouldShowTopBlockBanner(combined.blockBanner, isOverview: true))
+        precondition(PresentationPolicy.notices(for: combined, error: nil, isRefreshing: false).map(\.kind) == [.stale, .block])
+        staleAndCalendar["rotation_alignment"] = ["conflict": true, "title": "Rotación no operativa"]
+        let all = try NexusAPIClient.decodeNativeSnapshot(JSONSerialization.data(withJSONObject: staleAndCalendar))
+        let notices = PresentationPolicy.notices(for: all, error: "Error de prueba", isRefreshing: true)
+        precondition(notices.map(\.kind) == [.dataError, .stale, .block, .rotation])
+        precondition(notices[0].title == "Error de prueba")
+        precondition(notices[2].detail?.contains("CPI") == true)
+        precondition(PresentationPolicy.notices(for: all, error: " ", isRefreshing: false).first?.kind == .stale)
+        precondition(PresentationPolicy.notices(for: all, error: nil, isRefreshing: false, includeRotation: false).count == 2)
+        precondition(PresentationPolicy.notices(for: nil, error: nil, isRefreshing: false).isEmpty)
+        precondition(PresentationPolicy.notices(for: nil, error: "Sin respuesta", isRefreshing: false).count == 1)
+        staleAndCalendar.removeValue(forKey: "block_banner")
+        staleAndCalendar["calendar"] = ["should_block":false]
+        staleAndCalendar["status"] = "HEALTHY"
+        decision["actionable"] = true
+        decision.removeValue(forKey: "operational_pause_reason")
+        decision.removeValue(forKey: "stale_since")
+        staleAndCalendar["decision"] = decision
+        let rotation = try NexusAPIClient.decodeNativeSnapshot(JSONSerialization.data(withJSONObject: staleAndCalendar))
+        precondition(PresentationPolicy.notices(for: rotation, error: nil, isRefreshing: false).map(\.kind) == [.rotation])
     }
 
     private static func verifyLoopbackRefusal() async throws {

@@ -284,15 +284,46 @@ enum PresentationPolicy {
         )
     }
 
-    /// Mantiene visible cualquier bloqueo de calendario/riesgo en Resumen, pero evita
-    /// duplicar el aviso cuando el banner superior solo informa de datos caducados
-    /// (en Resumen ya se muestra la franja específica sobre la tarjeta atenuada).
-    static func shouldShowTopBlockBanner(_ banner: BlockBanner?, isOverview: Bool) -> Bool {
-        guard let banner else { return false }
-        if isOverview && banner.severity?.uppercased() == "STALE" {
-            return false
+    struct Notice: Identifiable {
+        enum Kind { case dataError, stale, block, rotation }
+        let kind: Kind
+        let title: String
+        let detail: String?
+        var id: Kind { kind }
+    }
+
+    /// Solo el primer aviso se presenta a simple vista. El resto conserva su
+    /// motivo y su contexto, incluso cuando el motor no adjunta un bloque STALE.
+    static func notices(
+        for snapshot: NativeSnapshot?, error: String?, isRefreshing: Bool,
+        includeRotation: Bool = true
+    ) -> [Notice] {
+        var result = [Notice]()
+        if let error = error?.trimmingCharacters(in: .whitespacesAndNewlines), !error.isEmpty {
+            result.append(Notice(kind: .dataError, title: error, detail: nil))
         }
-        return true
+        let stale = staleReadingPresentation(for: snapshot, isRefreshing: isRefreshing)
+        let banner = snapshot?.blockBanner
+        let staleBanner = banner?.severity?.uppercased() == "STALE"
+        if stale.isActive || staleBanner {
+            result.append(Notice(
+                kind: .stale, title: stale.isActive ? stale.bannerText : (banner?.title ?? "Datos caducados"),
+                detail: staleBanner ? banner?.guidance : snapshot?.decision?.operationalPauseReason
+            ))
+        }
+        if let banner, !staleBanner {
+            let lines = [
+                banner.guidance, banner.eventTitle.map { "Evento: \($0)" },
+                banner.estimated == true ? "La hora del evento es aproximada." : nil,
+                banner.actionHint.map { "Sugerencia: \($0)" }
+            ].compactMap { $0 }.filter { !$0.isEmpty }
+            result.append(Notice(kind: .block, title: banner.title, detail: lines.joined(separator: " · ")))
+        }
+        if includeRotation, let alignment = snapshot?.rotationAlignment, alignment.conflict == true {
+            result.append(Notice(kind: .rotation, title: alignment.title ?? "La operativa no autoriza entradas",
+                                 detail: alignment.detail ?? "Rotación es vigilancia, no una orden de compra."))
+        }
+        return result
     }
 
     static let forwardPEMaxAgeDays = 45
