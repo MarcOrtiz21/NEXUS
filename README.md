@@ -307,7 +307,7 @@ swift build --package-path native
 Ejecutar toda la suite Python:
 
 ```bash
-.venv/bin/python -m pytest
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
 Comprobar el contrato Python–Swift, las políticas nativas y la renovación de gráficos:

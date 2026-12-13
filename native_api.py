@@ -189,6 +189,32 @@ def _status_chip(status: str, calendar: Dict[str, Any], decision: Dict[str, Any]
     return {"label": label, "tone": tone, "status": status, "macro_block": should_block}
 
 
+def _gold_backtest_snapshot(report: Dict[str, Any]) -> Dict[str, Any]:
+    """La pantalla conserva métricas/gates; el endpoint de detalle ofrece muestras.
+
+    No modificar el objeto que ya usa el motor para calibración/gates.
+    """
+    return {key: value for key, value in report.items() if key not in {"samples", "live_calibration"}}
+
+
+def _history_snapshot(summary: Dict[str, Any]) -> Dict[str, Any]:
+    """Conservar todos los periodos y puntos; no repetir la calidad por símbolo."""
+    slim = dict(summary)
+    for key in ("latest", "prior"):
+        row = summary.get(key)
+        if not isinstance(row, dict) or not isinstance(row.get("data_quality"), dict):
+            continue
+        compact = dict(row)
+        counts: Dict[str, int] = {}
+        for record in compact.pop("data_quality").values():
+            if isinstance(record, dict):
+                status = str(record.get("status") or "UNKNOWN")
+                counts[status] = counts.get(status, 0) + 1
+        compact.setdefault("data_quality_counts", counts)
+        slim[key] = compact
+    return slim
+
+
 def _trim_sparklines(sparklines: Any, limit: int = 42) -> Dict[str, list]:
     """Keep mini-chart history bounded in the frequently requested snapshot."""
     if not isinstance(sparklines, dict):
@@ -525,7 +551,7 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
             ),
             "history": gold_history,
             "change": gold_change,
-            "backtest": gold_backtest,
+            "backtest": _gold_backtest_snapshot(gold_backtest),
             "revisions": data.get("GoldRevisions") or {},
             "experiment": gold_experiment,
         },
@@ -545,9 +571,9 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
                 "panic_score": sentiment.get("panic_score"),
             },
         },
-        "history": history,
-        "comparison": comparison,
-        "history_periods": history_periods,
+        "history": _history_snapshot(history),
+        "comparison": _history_snapshot(comparison),
+        "history_periods": {period: _history_snapshot(view) for period, view in history_periods.items()},
         "asset_ranking": comparison.get("asset_ranking", []),
         "change_attribution": comparison.get("attribution"),
         "paper": summarize_paper_trading(limit=40),

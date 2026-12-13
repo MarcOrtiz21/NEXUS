@@ -5,11 +5,8 @@ Dashboard web local para NEXUS (FastAPI).
 from __future__ import annotations
 
 import os
-from contextlib import asynccontextmanager
-
-import background_refresh
-import engine_status
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from itertools import chain
 from pathlib import Path
@@ -19,6 +16,10 @@ from uuid import UUID
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
+import background_refresh
+import engine_status
+from gold_backtest import load_gold_backtest_report
+from snapshot_transport import NativeSnapshotGZip
 from chart_series import ChartSeriesUnavailable, chart_series_service
 from config import WEB_DASHBOARD_HOST, WEB_DASHBOARD_PORT
 from history_view import summarize_history
@@ -39,6 +40,7 @@ async def _lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="NEXUS Dashboard", version="1.18", lifespan=_lifespan)
+app.add_middleware(NativeSnapshotGZip)
 
 _STARTED_AT = time.time()
 _STARTED_AT_UTC = datetime.fromtimestamp(_STARTED_AT, tz=timezone.utc).isoformat()
@@ -311,6 +313,12 @@ def api_native(cached_only: bool = False) -> Response:
 @app.get("/api/native/version")
 def api_native_version() -> JSONResponse:
     return JSONResponse(snapshot_service.version(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/native/gold/backtest")
+def api_native_gold_backtest() -> JSONResponse:
+    """Informe detallado bajo demanda; nunca vuelve a ejecutar el backtest."""
+    return JSONResponse(load_gold_backtest_report())
 
 
 @app.get("/api/native/chart/{ticker}")
