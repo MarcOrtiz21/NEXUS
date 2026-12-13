@@ -122,9 +122,12 @@ class SessionTrackRecordTests(TestCase):
         self.enterContext(patch("decision_intelligence.apply_stance_confidence"))
         self.enterContext(patch("rotation_engine.RotationEngine"))
         calibration = self.enterContext(patch("signal_track_record.evaluate_track_record", return_value=old))
-        self.enterContext(patch("signal_track_record.evaluate_session_track_record", return_value=report))
+        reporting = self.enterContext(patch("signal_track_record.evaluate_session_track_record", return_value=report))
+        batch = [{"action": "MANTENER"}]
+        self.enterContext(patch("history_view.load_history_jsonl", return_value=batch))
         snapshot = build_snapshot(use_news=False)
-        calibration.assert_called_once_with(forward_days=5, limit=80)
+        calibration.assert_called_once_with(forward_days=5, limit=80, rows=batch)
+        reporting.assert_called_once_with(rows=batch)
         self.assertEqual(engine.call_args.kwargs["history_scale"], 0.7)
         self.assertIs(snapshot["track_record"], report)
 

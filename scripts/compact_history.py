@@ -19,7 +19,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from config import DECISIONS_HISTORY_JSONL
-from history import compact_history_row
+from history_view import compact_history_row
 from storage_io import atomic_output, compact_json, writer_lock
 
 

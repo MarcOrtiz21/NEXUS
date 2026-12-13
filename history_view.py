@@ -5,6 +5,8 @@ Consulta del historial de decisiones NEXUS.
 from __future__ import annotations
 
 import csv
+import threading
+from copy import deepcopy
 import json
 import logging
 from collections import deque
@@ -53,31 +55,94 @@ def iter_history_jsonl(path: Path = DECISIONS_HISTORY_JSONL) -> Iterator[Dict[st
         logging.warning("Historial %s: %d filas dañadas descartadas", path.name, discarded)
 
 
-def load_history_jsonl(path: Path = DECISIONS_HISTORY_JSONL, limit: int | None = None) -> List[Dict[str, Any]]:
-    return list(deque(iter_history_jsonl(path), maxlen=limit))
+def compact_history_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Mantiene las incidencias no empresariales y los recuentos de todo el universo."""
+    quality = row.get("data_quality")
+    if not isinstance(quality, dict):
+        return dict(row)
+    counts: Dict[str, int] = {}
+    failures = {}
+    for key, entry in quality.items():
+        state = entry.get("status") if isinstance(entry, dict) else None
+        state = str(state or "UNKNOWN").upper()
+        counts[state] = counts.get(state, 0) + 1
+        if state != "OK" and not key.startswith("RotationCompanies."):
+            failures[key] = entry
+    result = {**row, "data_quality": failures}
+    # Una segunda simulación no vuelve a contar solo las incidencias restantes.
+    result.setdefault("data_quality_counts", counts)
+    return result
+
+
+# Una sola generación, sin retener los bloques de calidad por empresa de
+# archivos antiguos. CLI y lecturas a demanda siguen pudiendo recorrer JSONL.
+_SNAPSHOT_LOCK = threading.RLock()
+_snapshot_cache: tuple[tuple, tuple[dict, ...]] | None = None
+
+
+def _history_stamp(path: Path) -> tuple | None:
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    return (path.absolute(), info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size)
+
+
+def remember_history_write(path: Path, rows: List[Dict[str, Any]]) -> None:
+    """Solo al confirmar el append dentro del bloqueo entre escritores."""
+    global _snapshot_cache
+    with _SNAPSHOT_LOCK:
+        stamp = _history_stamp(path)
+        _snapshot_cache = (stamp, tuple(deepcopy(rows))) if stamp else None
+
+
+def load_history_jsonl(
+    path: Path | None = None, limit: int | None = None, *, for_snapshot: bool = False,
+) -> List[Dict[str, Any]]:
+    path = path if path is not None else DECISIONS_HISTORY_JSONL
+    if not for_snapshot:
+        return list(deque(iter_history_jsonl(path), maxlen=limit))
+    global _snapshot_cache
+    with _SNAPSHOT_LOCK:
+        for _ in range(2):
+            stamp = _history_stamp(path)
+            if stamp is None:
+                _snapshot_cache = None
+                return []
+            if _snapshot_cache is not None and _snapshot_cache[0] == stamp:
+                rows = _snapshot_cache[1]
+                break
+            rows = tuple(compact_history_row(row) for row in iter_history_jsonl(path))
+            if _history_stamp(path) == stamp:
+                _snapshot_cache = (stamp, rows)
+                break
+        # Una lectura que coincidió dos veces con una escritura nunca se cachea.
+        selected = rows if limit is None else deque(rows, maxlen=limit)
+        return deepcopy(list(selected))
 
 
 def load_history_period(
     period: str = "30d",
     path: Path = DECISIONS_HISTORY_JSONL,
+    *, rows: List[Dict[str, Any]] | None = None,
 ) -> List[Dict[str, Any]]:
     """Carga 7/30/90 días en una pasada y con memoria acotada al periodo."""
     days = SUPPORTED_PERIODS.get(period)
     if days is None:
         raise ValueError(f"Periodo no soportado: {period}. Usa 7d, 30d o 90d.")
-    if not path.exists():
-        return []
+    if rows is not None:
+        return filter_history_period(rows, period)
 
-    rows: deque[tuple[datetime, Dict[str, Any]]] = deque()
+    window: deque[tuple[datetime, Dict[str, Any]]] = deque()
     for row in iter_history_jsonl(path):
         captured = _parse_timestamp(row.get("captured_at"))
         if captured is None:
             continue
-        rows.append((captured, row))
+        window.append((captured, row))
         cutoff = captured - timedelta(days=days)
-        while rows and rows[0][0] < cutoff:
-            rows.popleft()
-    return [row for _, row in rows]
+        while window and window[0][0] < cutoff:
+            window.popleft()
+    return [row for _, row in window]
 
 
 def filter_history_period(rows: List[Dict[str, Any]], period: str) -> List[Dict[str, Any]]:

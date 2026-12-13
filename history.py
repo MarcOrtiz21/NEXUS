@@ -13,7 +13,7 @@ from typing import Any, Dict, List
 
 from config import DECISIONS_HISTORY_CSV, DECISIONS_HISTORY_JSONL, PAPER_PORTFOLIO_JSON
 from storage_io import append_jsonl, compact_json, json_values, writer_lock
-from history_view import load_history_jsonl
+from history_view import compact_history_row, load_history_jsonl, remember_history_write
 from market_calendar import DEFAULT_US_EQUITY_CALENDAR, NY_TZ, parse_utc_timestamp
 
 _HISTORY_IO_LOCK = threading.RLock()
@@ -32,25 +32,6 @@ def _price_snapshot(data: Dict[str, Any]) -> Dict[str, float | None]:
     if isinstance(eurusd, dict):
         prices["EURUSD"] = eurusd.get("price")
     return prices
-
-
-def compact_history_row(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Mantiene las incidencias no empresariales y los recuentos de todo el universo."""
-    quality = row.get("data_quality")
-    if not isinstance(quality, dict):
-        return dict(row)
-    counts: Dict[str, int] = {}
-    failures = {}
-    for key, entry in quality.items():
-        state = entry.get("status") if isinstance(entry, dict) else None
-        state = str(state or "UNKNOWN").upper()
-        counts[state] = counts.get(state, 0) + 1
-        if state != "OK" and not key.startswith("RotationCompanies."):
-            failures[key] = entry
-    result = {**row, "data_quality": failures}
-    # Una segunda simulación no vuelve a contar solo las incidencias restantes.
-    result.setdefault("data_quality_counts", counts)
-    return result
 
 
 def _session_bucket(row: Dict[str, Any]) -> datetime | None:
@@ -143,6 +124,7 @@ def export_decision_snapshot(
     csv_path: Path = DECISIONS_HISTORY_CSV,
     market_status: str | None = None,
     rotation: Any = None,
+    *, history_rows: List[Dict[str, Any]] | None = None,
 ) -> Dict[str, str | bool]:
     snapshot = json_values(build_decision_snapshot(
         data, decision, news_items, market_status=market_status, rotation=rotation
@@ -164,10 +146,14 @@ def export_decision_snapshot(
         "qqq_price": snapshot["prices"].get("QQQ"),
     }
     with _HISTORY_IO_LOCK, writer_lock(jsonl_path):
-        previous = load_history_jsonl(path=jsonl_path, limit=1)
-        appended = not previous or not _same_decision(previous[-1], snapshot)
+        # Revalidar bajo el bloqueo: otro proceso puede haber capturado mientras
+        # se calculaba. En el caso normal es una consulta de metadatos, no de disco.
+        current = load_history_jsonl(path=jsonl_path, for_snapshot=True)
+        appended = not current or not _same_decision(current[-1], snapshot)
         if appended:
             append_jsonl(jsonl_path, snapshot)
+            current.append(snapshot)
+            remember_history_write(jsonl_path, current)
             csv_path.parent.mkdir(parents=True, exist_ok=True)
             exists = csv_path.exists() and csv_path.stat().st_size > 0
             with csv_path.open("a", encoding="utf-8", newline="") as fh:
@@ -175,6 +161,9 @@ def export_decision_snapshot(
                 if not exists:
                     writer.writeheader()
                 writer.writerow(row)
+
+        if history_rows is not None:
+            history_rows[:] = current
 
         paper_result = None
         if snapshot["actionable"]:

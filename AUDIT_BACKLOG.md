@@ -250,13 +250,15 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Parte técnica verificada (#16).** Con catálogo sintético completo: 80.682 → 3.560 B por línea. No se duplican JSONL/CSV dentro de la misma sesión, incluidas sesiones cortas, salvo cambios de acción, permiso, bloqueo, score, precios o reparto. `scripts/compact_history.py` simula por defecto, solo `--apply` hace copia y sustitución; validado exclusivamente sobre datos temporales. Conserva todas las filas heredadas y su calibración. **Pendiente: decisión de retención.** No se han compactado datos reales.
 
-### [ ] 17. El historial completo se lee cinco veces por instantánea · `MEDIDO`
+### [x] 17. El historial completo se lee cinco veces por instantánea · `MEDIDO`
 
 **Qué pasa.** `load_history_jsonl` recorre el archivo entero aunque se pida `limit`; por instantánea hay 5 lecturas completas (2.911 `json.loads`, 0,56 s hoy y creciendo): `native_api.py` ~L257-259 y ~L289, y `utils.py` ~L130.
 
 **Cómo hacerlo.** Cargar una vez por construcción y pasar las filas a `summarize_history`, `load_history_period` y `evaluate_track_record` (añadir parámetro `rows=`). Caché en memoria invalidada por tamaño y fecha de modificación del archivo. Después del punto 16.
 
 **Hecho cuando.** Test que espía la apertura del archivo: una sola lectura por `build_native_snapshot`.
+
+**Verificado (#17).** Lote diferido y caché por archivo, inodo, tamaño y mtime_ns. La calibración usa las 80 filas previas; al exportar se comparte la escritura confirmada con el informe y los periodos de 7/30/90 días. En 580 filas heredadas sintéticas (38.767.780 B), cinco lecturas pasaron a una en frío y cero en caliente; pruebas ASGI reales de GET/POST/versión y de sustitución externa.
 
 ### [ ] 18. La app no se entera cuando el motor ya tiene datos nuevos · `CÓDIGO`
 

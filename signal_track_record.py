@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List
@@ -242,9 +242,13 @@ def evaluate_track_record(
     forward_days: int = 5,
     limit: int | None = None,
     extra_horizons: tuple[int, ...] = (20,),
+    *, rows: List[Dict[str, Any]] | None = None,
 ) -> Dict[str, Any]:
     """Medición heredada para calibración del motor. El informe no alimenta el score."""
-    rows = load_history_jsonl(limit=limit)
+    if rows is None:
+        rows = load_history_jsonl(limit=limit)
+    elif limit is not None:
+        rows = list(deque(rows, maxlen=limit))
     if len(rows) < 2:
         return {
             "sample_size": 0,

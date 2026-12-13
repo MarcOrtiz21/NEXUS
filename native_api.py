@@ -14,6 +14,7 @@ from config import GLOBAL_MARKET_LABELS
 from engine_status import enter_phase
 from native_alerts import native_alerts
 from source_quality_report import news_coverage
+from functools import cache
 from datetime import datetime, timezone
 from typing import Any, Dict
 
@@ -289,11 +290,15 @@ def native_content_hash(snapshot: Dict[str, Any]) -> str:
 
 
 def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> Dict[str, Any]:
-    raw = (
-        build_snapshot(use_news=True, export=export, automatic=True)
-        if automatic
-        else build_snapshot(use_news=True, export=export)
-    )
+    # El motor calibra con las 80 últimas previas. Al exportar actualiza este
+    # mismo lote con la fila confirmada; la vista conserva 120 y el informe 180 días.
+    @cache
+    def read_history():
+        return load_history_jsonl(for_snapshot=True)
+
+    # Carga diferida: no fijar la calibración antes de la descarga de mercado.
+    raw = build_snapshot(use_news=True, export=export, automatic=automatic, history_loader=read_history)
+    history_batch = read_history()
     enter_phase("report")
     data = raw["data"]
     decision = dict(raw.get("decision_dict") or {})
@@ -393,8 +398,8 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
         logging.exception("No se pudo consultar el experimento de oro")
         gold_experiment = {"status": "UNAVAILABLE", "score_enabled": False, "horizons": []}
 
-    history_rows = load_history_jsonl(limit=120)
-    history = summarize_history(limit=120)
+    history_rows = history_batch[-120:]
+    history = summarize_history(limit=120, rows=history_rows)
     comparison = compare_to_prior(history_rows)
     rotation_dict = raw.get("rotation_dict") or {}
     prior_row = prior_history_row(history_rows, exported=export)
@@ -425,7 +430,7 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
     decision["confidence_basis"] = "data_quality"
     session_plan = build_session_plan(decision, calendar, fx_sig, gold_sig)
     headlines = fx_gold_headlines(news_items)
-    period_rows = load_history_period("90d")
+    period_rows = load_history_period("90d", rows=history_batch)
     history_periods = {
         period: summarize_history(
             period=period,
@@ -436,7 +441,7 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
     }
     track_record = raw.get("track_record") or {}
     if track_record.get("method") != "spy_session_closes" or "samples" in track_record:
-        track_record = evaluate_session_track_record()
+        track_record = evaluate_session_track_record(rows=history_batch)
     freshness = freshness_layers(data)
 
     sources = sorted({str(item.get("source") or "RSS") for item in news_items})
