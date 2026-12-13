@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WatchlistView: View {
     @EnvironmentObject private var store: NexusStore
+    @Environment(\.appLanguage) private var language
 
     var body: some View {
         NexusPage {
@@ -20,6 +21,9 @@ struct WatchlistView: View {
                         detail: "\(store.watchlist.count)/8",
                         help: "No es una cartera. Solo atajos a lo que quieres vigilar."
                     )
+                    Text(L10n.string("Pulsa un activo para abrir su ficha.", language: language))
+                        .font(.caption)
+                        .foregroundStyle(NexusTheme.muted)
                     ForEach(store.watchlist, id: \.self) { ticker in
                         watchRow(ticker)
                     }
