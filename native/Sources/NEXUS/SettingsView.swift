@@ -14,13 +14,6 @@ struct SettingsView: View {
     @AppStorage("nexus.visual.liquidGlass") private var liquidGlass = true
     @State private var saving = false
 
-    private let intervalOptions = [
-        (60, "1 min"),
-        (120, "2 min"),
-        (300, "5 min"),
-        (600, "10 min"),
-    ]
-
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 10) {
@@ -70,12 +63,14 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 NexusSectionHeader(title: "Actualización")
                 Picker("Intervalo automático", selection: $refreshIntervalSeconds) {
-                    ForEach(intervalOptions, id: \.0) { value, label in
+                    ForEach(NexusRefreshIntervalOptions.values, id: \.0) { value, label in
                         Text(LocalizedStringKey(label)).tag(value)
                     }
+                    if let custom = NexusRefreshIntervalOptions.customSelection(refreshIntervalSeconds) {
+                        Text("\(custom) s").tag(custom)
+                    }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                .pickerStyle(.menu)
                 Toggle("Auto-refresh", isOn: $store.autoRefresh)
             }
             .nexusCard()

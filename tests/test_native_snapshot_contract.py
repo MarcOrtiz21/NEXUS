@@ -88,6 +88,7 @@ def fixture_json() -> str:
     settings = {
         "refresh_interval_seconds": 600, "calendar_block_hours": 6, "calendar_blocks_signals": True,
         "sentiment_blocks_signals": True, "macos_notifications": False, "watchlist": ["SPY", "GLD"],
+        "last_view": "history",
     }
     # Se ejecuta el constructor real; se sustituyen solo sus entradas externas.
     dependencies = {

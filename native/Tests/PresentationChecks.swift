@@ -49,6 +49,7 @@ import Darwin
         precondition(result.asOf == "2026-10-08" && result.benchmarkAsOf == "2026-10-09")
         await store.load(ticker: "SMH", interval: .oneDay, range: .threeMonths, fallback: [], benchmark: [])
         precondition(calls == 2)
+        try verifyNavigationPreferences()
         try await verifyChartCacheAndVisibility()
         try await verifyEngineOwnershipPolicy()
         try await verifyEngineProbeAndWrites()
@@ -62,6 +63,28 @@ import Darwin
         try await verifyLoopbackRefusal()
         try await verifyParentLoss()
         print("Native presentation checks passed: Overview layout, VIX, density, expiry, stale-to-fresh, request reuse, engine ownership, busy 503, refresh coalescing, timeout recovery, retry policy, market freshness, stale reading mode and macro validation")
+    }
+
+    private static func verifyNavigationPreferences() throws {
+        let suite = "nexus-tests.navigation-\(UUID().uuidString)"
+        guard let isolated = UserDefaults(suiteName: suite) else { preconditionFailure("Test defaults unavailable") }
+        defer { isolated.removePersistentDomain(forName: suite) }
+        let preferences = NexusNavigationPreferences(defaults: isolated)
+        precondition(preferences.preferredTab() == nil)
+        precondition(preferences.preferredTab(legacy: "history") == .history)
+        precondition(preferences.preferredTab(legacy: "track") == .history)
+        precondition(preferences.preferredTab(legacy: "assets") == .charts)
+        precondition(preferences.preferredTab(legacy: "not-a-tab") == nil)
+        for tab in NavItem.allCases {
+            preferences.remember(tab)
+            precondition(NexusNavigationPreferences(defaults: isolated).preferredTab(legacy: "forex") == tab)
+        }
+        let old = try JSONDecoder().decode(NativeSettings.self, from: Data("{\"refresh_interval_seconds\":420}".utf8))
+        precondition(old.lastView == nil && old.refreshIntervalSeconds == 420)
+        precondition(NexusRefreshIntervalOptions.customSelection(old.refreshIntervalSeconds ?? 300) == 420)
+        precondition(NexusRefreshIntervalOptions.values.map { $0.0 } == [60, 120, 300, 600, 900, 1800, 3600])
+        precondition(NexusRefreshIntervalOptions.customSelection(3600) == nil)
+        print("Navigation preferences checks passed: local restore, legacy fallback and interval compatibility")
     }
 
     @MainActor private static func verifyChartCacheAndVisibility() async throws {

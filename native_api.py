@@ -399,6 +399,7 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
             "calendar_blocks_signals": get_setting("calendar_blocks_signals"),
             "sentiment_blocks_signals": get_setting("sentiment_blocks_signals"),
             "macos_notifications": get_setting("macos_notifications"),
+            "last_view": get_setting("last_view"),
         },
         "audit": {
             "snapshot_hash": snapshot_signature(raw),
