@@ -93,6 +93,9 @@ class SnapshotHistoryReadTests(unittest.TestCase):
         result = native_api.build_native_snapshot()
         self.assertEqual(len(self.reads), 1)
         self.assertEqual(result["history"]["source_count"], 120)
+        for key in ("session_digest", "fx_digest"):
+            self.assertEqual(result[key]["baseline_kind"], "last_saved")
+            self.assertEqual(result[key]["baseline_captured_at"], self.records[-1]["captured_at"])
         self.assertEqual(result["history_periods"]["90d"]["source_count"], 361)
         self.assertEqual(result["history_periods"]["30d"]["source_count"], 121)
         self.assertEqual(result["history_periods"]["7d"]["source_count"], 29)
@@ -122,13 +125,23 @@ class SnapshotHistoryReadTests(unittest.TestCase):
         self.assertEqual(signal_track_record.history_buy_scale(calibration),
                          (self.decider.call_args.kwargs["history_scale"], self.decider.call_args.kwargs["history_reason"]))
         duplicate = native_api.build_native_snapshot(export=True)
+        for key in ("session_digest", "fx_digest"):
+            self.assertEqual(result[key]["baseline_kind"], "earlier_saved")
+            self.assertEqual(result[key]["baseline_captured_at"], self.records[-1]["captured_at"])
+            self.assertEqual(duplicate[key]["baseline_kind"], "last_saved")
+            self.assertEqual(duplicate[key]["baseline_captured_at"], result["history"]["latest"]["captured_at"])
+        follow_up = native_api.build_native_snapshot()
+        self.assertEqual(duplicate["session_digest"], follow_up["session_digest"])
+        self.assertEqual(duplicate["audit"]["snapshot_hash"], follow_up["audit"]["snapshot_hash"])
         self.assertEqual(duplicate["history"]["source_count"], result["history"]["source_count"])
         self.assertEqual(len(self.reads), 1)
         self.assertEqual(len(self.path.read_text().splitlines()), len(self.records) + 1)
 
     def test_empty_then_external_create_and_replace(self):
         self.path.rename(self.root / "existing.jsonl")
-        self.assertEqual(native_api.build_native_snapshot()["history"]["count"], 0)
+        empty = native_api.build_native_snapshot()
+        self.assertEqual(empty["history"]["count"], 0)
+        self.assertEqual(empty["session_digest"]["baseline_kind"], "none")
         self.assertEqual(self.reads, [])
         self.path.write_text(json.dumps(self.records[-1]) + "\n")
         self.assertEqual(native_api.build_native_snapshot()["history"]["latest"]["score"], 52)

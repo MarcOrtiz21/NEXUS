@@ -519,6 +519,8 @@ Inspector de activo poco descubrible (añadir pista en la tabla); Historial sin 
 - API local sin autenticación para `POST /api/native/settings` y `/watchlist`: riesgo bajo en un Mac de un solo usuario; valorar una cabecera compartida.
 - `data/cache/gld_holdings_raw`: 14 archivos y creciendo; antes de limpiar, comprobar qué exige la hoja de ruta del oro sobre conservar originales.
 
+**Parte verificada (#43).** No se inventan pronósticos de oro sin probabilidad (#43 oro). La comparación de sesión y divisas usa la fila anterior solo si se añadió una nueva; las lecturas y los POST sin cambio indican que la última guardada puede ser la misma evaluación. Contrato Python/Swift y fixture, vista sintética y pruebas ASGI. **Pendiente:** autenticación local y política de conservación de originales GLD.
+
 ---
 
 ## Revisado y descartado

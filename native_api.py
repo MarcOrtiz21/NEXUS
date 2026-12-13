@@ -267,6 +267,7 @@ def native_content_hash(snapshot: Dict[str, Any]) -> str:
     content = {key: snapshot.get(key) for key in (
         "status", "decision", "settings", "watchlist", "market", "assets", "global_markets",
         "forex", "rotation", "calendar", "block_banner", "session_plan", "track_record",
+        "session_digest", "fx_digest",
     )}
     content["alerts"] = [{k: v for k, v in row.items() if k != "when_utc"}
                          for row in (snapshot.get("alerts") or []) if isinstance(row, dict)]
@@ -402,7 +403,11 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
     history = summarize_history(limit=120, rows=history_rows)
     comparison = compare_to_prior(history_rows)
     rotation_dict = raw.get("rotation_dict") or {}
-    prior_row = prior_history_row(history_rows, exported=export)
+    appended = (raw.get("export_paths") or {}).get("appended")
+    prior_row = prior_history_row(history_rows, exported=export, appended=appended)
+    baseline_kind = "none" if prior_row is None else (
+        "earlier_saved" if export and appended is not False else "last_saved"
+    )
     session_digest = build_session_digest(
         {
             "captured_at": raw.get("captured_at_utc"),
@@ -422,6 +427,8 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
         },
         prior_row,
     )
+    session_digest["baseline_kind"] = baseline_kind
+    fx_digest["baseline_kind"] = baseline_kind
     rotation_alignment = rotation_operational_alignment(decision, rotation_dict, calendar)
     fx_alignment = fx_gold_operational_alignment(decision, calendar, fx_sig, gold_sig)
     fx_plan = build_fx_gold_plan(decision, calendar, fx_sig, gold_sig)

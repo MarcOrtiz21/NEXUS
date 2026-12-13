@@ -66,6 +66,12 @@ enum NativeSnapshotContractChecks {
         try expect(chart.instrument == company?.instrument && chart.market == company?.market && chart.currency == company?.currency,
                    "Gráficos y Rotación comparten cotización y moneda")
 
+        try expect(snapshot.sessionDigest?.baselineKind == "last_saved" && snapshot.fxDigest?.baselineKind == "last_saved",
+                   "las lecturas sin persistir pueden coincidir con su referencia")
+        try expect(PresentationPolicy.baselineNotice(snapshot.sessionDigest?.baselineKind)?.contains("coincidir") == true,
+                   "referencia no necesariamente distinta")
+        try expect(PresentationPolicy.baselineNotice(nil) == nil && PresentationPolicy.baselineNotice("none") == nil,
+                   "compatible con una captura antigua o sin historial")
         let news = try object(root["news"])
         let titles = snapshot.news?.items?.map(\.title)
         let rows = try array(news["items"])

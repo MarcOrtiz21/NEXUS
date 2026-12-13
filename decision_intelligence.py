@@ -550,14 +550,17 @@ def compact_rotation_themes(rotation: Any) -> List[Dict[str, Any]]:
     return compact
 
 
-def prior_history_row(rows: List[Dict[str, Any]] | None, *, exported: bool) -> Dict[str, Any] | None:
-    """Última evaluación anterior a la lectura actual.
+def prior_history_row(
+    rows: List[Dict[str, Any]] | None, *, exported: bool, appended: bool | None = None,
+) -> Dict[str, Any] | None:
+    """Salta la última fila solo si se acaba de añadir.
 
-    Si el snapshot se acaba de persistir, el último row *es* el actual.
+    Un POST sin cambios conserva la referencia de la lectura no persistida.
+    Si el productor no declara el resultado se mantiene la convención antigua.
     """
     if not rows:
         return None
-    if exported:
+    if exported and appended is not False:
         return rows[-2] if len(rows) >= 2 else None
     return rows[-1]
 

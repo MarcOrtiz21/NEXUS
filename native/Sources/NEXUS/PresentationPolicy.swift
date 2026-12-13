@@ -156,6 +156,11 @@ enum PresentationPolicy {
         }
     }
 
+    static func baselineNotice(_ kind: String?) -> String? {
+        guard kind == "last_saved" else { return nil }
+        return "Referencia: última captura guardada. Puede coincidir con esta lectura."
+    }
+
     /// Una consulta puntual de un motor externo no es una fase en directo.
     static func observedPhase(_ version: NativeVersion) -> String {
         guard version.building else { return "Sin cálculo al consultar" }
