@@ -269,6 +269,7 @@ struct TrackThesis: Codable {
     let hitRatePct: Double?
     let avgReturnPct: Double?
     let forwardDays: Int?
+    let forwardSessions: Int?
     let beatsSpy: Bool?
     let buyCount20d: Int?
     let hitRate20dPct: Double?
@@ -281,6 +282,7 @@ struct TrackThesis: Codable {
         case hitRatePct = "hit_rate_pct"
         case avgReturnPct = "avg_return_pct"
         case forwardDays = "forward_days"
+        case forwardSessions = "forward_sessions"
         case beatsSpy = "beats_spy"
         case buyCount20d = "buy_count_20d"
         case hitRate20dPct = "hit_rate_20d_pct"
@@ -2205,6 +2207,13 @@ struct PaperTrade: Codable, Identifiable {
 }
 
 struct TrackRecordBlock: Codable {
+    let method: String?
+    let windowDays: Int?
+    let forwardSessions: Int?
+    let forwardHorizons: [String: TrackRecordBlock]?
+    let independentSampleSize: Int?
+    let pendingCount: Int?
+    let pendingReasons: [String: Int]?
     let sampleSize: Int?
     let forwardDays: Int?
     let macroBuyHitRatePct: Double?
@@ -2216,7 +2225,13 @@ struct TrackRecordBlock: Codable {
     let message: String?
 
     enum CodingKeys: String, CodingKey {
-        case message
+        case message, method
+        case windowDays = "window_days"
+        case forwardSessions = "forward_sessions"
+        case forwardHorizons = "forward_horizons"
+        case independentSampleSize = "independent_sample_size"
+        case pendingCount = "pending_count"
+        case pendingReasons = "pending_reasons"
         case sampleSize = "sample_size"
         case forwardDays = "forward_days"
         case macroBuyHitRatePct = "macro_buy_hit_rate_pct"

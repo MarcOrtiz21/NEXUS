@@ -1877,11 +1877,14 @@
       "score": 58
     },
     "track_thesis": {
-      "detail": "Se rellenará tras varias capturas persistidas.",
-      "forward_days": 5,
-      "headline": "Aún no hay muestra para contrastar la tesis",
+      "beats_spy": null,
+      "buy_count": 1,
+      "detail": "Se conservan 2 lecturas para auditoría, pero no se mostrará una tasa de acierto hasta alcanzar el mínimo estadístico.",
+      "forward_sessions": 5,
+      "headline": "Muestra predictiva insuficiente: 1/30 señales independientes",
       "ready": false,
-      "sample_size": 0,
+      "required_sample_size": 30,
+      "sample_size": 2,
       "tone": "neutral"
     }
   },
@@ -2146,7 +2149,107 @@
     "status": "BLOCKED",
     "tone": "bad"
   },
-  "track_record": {},
+  "track_record": {
+    "by_operational_signal": {
+      "COMPRAR": {
+        "avg_return_pct": 5.0,
+        "count": 1,
+        "hit_rate_pct": 100.0
+      },
+      "ESPERAR": {
+        "avg_return_pct": -9.09,
+        "count": 1,
+        "hit_rate_pct": 0.0
+      }
+    },
+    "defensive_avg_return_pct": -9.09,
+    "defensive_count": 1,
+    "defensive_hit_rate_pct": 100.0,
+    "forward_horizons": {
+      "20": {
+        "by_operational_signal": {
+          "COMPRAR": {
+            "avg_return_pct": 10.0,
+            "count": 1,
+            "hit_rate_pct": 100.0
+          }
+        },
+        "defensive_avg_return_pct": null,
+        "defensive_count": 0,
+        "defensive_hit_rate_pct": null,
+        "forward_sessions": 20,
+        "independent_defensive_count": 0,
+        "independent_defensive_hit_rate_pct": null,
+        "independent_macro_buy_avg_return_pct": 10.0,
+        "independent_macro_buy_count": 1,
+        "independent_macro_buy_hit_rate_pct": 100.0,
+        "independent_sample_size": 1,
+        "macro_buy_avg_return_pct": 10.0,
+        "macro_buy_count": 1,
+        "macro_buy_hit_rate_pct": 100.0,
+        "overall_avg_return_pct": 10.0,
+        "pending_count": 2,
+        "pending_reasons": {
+          "not_mature": 2
+        },
+        "sample_size": 1,
+        "vix_buckets": {}
+      },
+      "5": {
+        "by_operational_signal": {
+          "COMPRAR": {
+            "avg_return_pct": 5.0,
+            "count": 1,
+            "hit_rate_pct": 100.0
+          },
+          "ESPERAR": {
+            "avg_return_pct": -9.09,
+            "count": 1,
+            "hit_rate_pct": 0.0
+          }
+        },
+        "defensive_avg_return_pct": -9.09,
+        "defensive_count": 1,
+        "defensive_hit_rate_pct": 100.0,
+        "forward_sessions": 5,
+        "independent_defensive_count": 1,
+        "independent_defensive_hit_rate_pct": 100.0,
+        "independent_macro_buy_avg_return_pct": 5.0,
+        "independent_macro_buy_count": 1,
+        "independent_macro_buy_hit_rate_pct": 100.0,
+        "independent_sample_size": 2,
+        "macro_buy_avg_return_pct": 5.0,
+        "macro_buy_count": 1,
+        "macro_buy_hit_rate_pct": 100.0,
+        "overall_avg_return_pct": -2.04,
+        "pending_count": 1,
+        "pending_reasons": {
+          "not_mature": 1
+        },
+        "sample_size": 2,
+        "vix_buckets": {}
+      }
+    },
+    "forward_sessions": 5,
+    "independent_defensive_count": 1,
+    "independent_defensive_hit_rate_pct": 100.0,
+    "independent_macro_buy_avg_return_pct": 5.0,
+    "independent_macro_buy_count": 1,
+    "independent_macro_buy_hit_rate_pct": 100.0,
+    "independent_sample_size": 2,
+    "macro_buy_avg_return_pct": 5.0,
+    "macro_buy_count": 1,
+    "macro_buy_hit_rate_pct": 100.0,
+    "method": "spy_session_closes",
+    "overall_avg_return_pct": -2.04,
+    "pending_count": 1,
+    "pending_reasons": {
+      "not_mature": 1
+    },
+    "sample_size": 2,
+    "vix_buckets": {},
+    "window_days": 180
+  },
   "watchlist": [
     "SPY",
     "GLD"

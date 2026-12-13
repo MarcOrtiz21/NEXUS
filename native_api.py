@@ -54,7 +54,7 @@ from paper_trading import summarize_paper_trading
 from risk_filters.calendar import build_calendar_context, fx_gold_upcoming_events
 from risk_filters.news_feed import fx_gold_headlines
 from risk_filters.sentiment import aggregate_news_narratives, analyze_news_items
-from signal_track_record import evaluate_track_record
+from signal_track_record import evaluate_session_track_record
 from user_settings import get_setting, normalize_watchlist
 from utils import build_snapshot, snapshot_signature
 
@@ -358,7 +358,9 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
         )
         for period in ("7d", "30d", "90d")
     }
-    track_record = raw.get("track_record") or evaluate_track_record(forward_days=5, limit=80)
+    track_record = raw.get("track_record") or {}
+    if track_record.get("method") != "spy_session_closes" or "samples" in track_record:
+        track_record = evaluate_session_track_record()
     freshness = freshness_layers(data)
 
     sources = sorted({str(item.get("source") or "RSS") for item in news_items})

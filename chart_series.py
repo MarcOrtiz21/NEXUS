@@ -230,6 +230,17 @@ class ChartSeriesService:
             "revision": hashlib.sha256(revision_input.encode("utf-8")).hexdigest()[:16],
         }
 
+    def daily_for_report(self, ticker: str, *, wait_if_missing: bool = False) -> dict[str, Any]:
+        """Lee la serie diaria con su hora real de descarga, sin frenar la app nativa."""
+        name, provider = normalize_chart_ticker(ticker)
+        cached = self._load(name, "1d", "1y")
+        if cached is None or not self._is_fresh(cached):
+            if wait_if_missing:
+                refreshed, _ = self._fetch_and_store([(name, provider)], "1d", "1y")
+                return refreshed.get(name) or cached or {}
+            self._refresh_in_background([(name, provider)], "1d", "1y")
+        return cached or {}
+
     def _cache_path(self, ticker: str, interval: str, range_name: str) -> Path:
         safe = re.sub(r"[^a-z0-9]+", "_", ticker.lower()).strip("_")
         identity = f"{ticker}\0{interval}\0{range_name}"
@@ -241,7 +252,8 @@ class ChartSeriesService:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
             if (
-                payload.get("ticker") != ticker
+                not isinstance(payload, dict)
+                or payload.get("ticker") != ticker
                 or payload.get("interval") != interval
                 or payload.get("range") != range_name
                 or not isinstance(payload.get("points"), list)

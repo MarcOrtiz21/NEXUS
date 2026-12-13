@@ -24,7 +24,7 @@ class NativeApiContractTests(unittest.TestCase):
         self.assertEqual(trimmed["AAPL"][0]["value"], 18)
         self.assertNotIn("broken", trimmed)
 
-    @patch("native_api.evaluate_track_record", return_value={})
+    @patch("native_api.evaluate_session_track_record", return_value={})
     @patch("native_api.summarize_paper_trading", return_value={"benchmark_valid": True})
     @patch("native_api.load_history_period", return_value=[])
     @patch("native_api.load_history_jsonl", return_value=[])

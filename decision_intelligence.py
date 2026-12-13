@@ -390,10 +390,13 @@ def compact_score_drivers(decision: Dict[str, Any] | None) -> List[Dict[str, str
 
 
 def track_record_thesis(track: Dict[str, Any] | None) -> Dict[str, Any]:
-    """Contrasta la tesis COMPRAR con el SPY a N días. No es PnL de cartera."""
+    """Contrasta la tesis COMPRAR con el SPY al horizonte indicado. No es PnL de cartera."""
     track = track or {}
     sample = int(track.get("sample_size") or 0)
-    days = int(track.get("forward_days") or 5)
+    sessions = track.get("forward_sessions")
+    horizon = int(sessions or track.get("forward_days") or 5)
+    horizon_key = "forward_sessions" if sessions else "forward_days"
+    horizon_label = f"{horizon} sesiones" if sessions else f"{horizon}d"
     if sample <= 0:
         return {
             "ready": False,
@@ -401,22 +404,22 @@ def track_record_thesis(track: Dict[str, Any] | None) -> Dict[str, Any]:
             "headline": "Aún no hay muestra para contrastar la tesis",
             "detail": track.get("message") or "Se rellenará tras varias capturas persistidas.",
             "sample_size": 0,
-            "forward_days": days,
+            horizon_key: horizon,
         }
     count = int(track.get("independent_macro_buy_count") or 0)
     hit = track.get("independent_macro_buy_hit_rate_pct")
-    avg = track.get("macro_buy_avg_return_pct")
+    avg = track.get("independent_macro_buy_avg_return_pct", track.get("macro_buy_avg_return_pct"))
     required = HISTORY_CALIBRATION_MIN_SAMPLES
     if count <= 0:
         return {
             "ready": False,
             "tone": "neutral",
-            "headline": f"Sin señales COMPRAR independientes a {days}d",
+            "headline": f"Sin señales COMPRAR independientes a {horizon_label}",
             "detail": f"Hay {sample} lecturas observadas, pero todavía no forman una muestra de entradas comparable.",
             "sample_size": sample,
             "buy_count": 0,
             "required_sample_size": required,
-            "forward_days": days,
+            horizon_key: horizon,
             "beats_spy": None,
         }
     if count < required:
@@ -428,23 +431,25 @@ def track_record_thesis(track: Dict[str, Any] | None) -> Dict[str, Any]:
             "sample_size": sample,
             "buy_count": count,
             "required_sample_size": required,
-            "forward_days": days,
+            horizon_key: horizon,
             "beats_spy": None,
         }
     hit_txt = f"{hit:.0f}%" if isinstance(hit, (int, float)) else "—"
     avg_txt = f"{avg:+.1f}%" if isinstance(avg, (int, float)) else "—"
-    count20 = int(track.get("independent_macro_buy_count_20d") or 0)
-    hit20 = track.get("independent_macro_buy_hit_rate_20d_pct")
+    twenty = (track.get("forward_horizons") or {}).get("20", {})
+    count20 = int(twenty.get("independent_macro_buy_count", track.get("independent_macro_buy_count_20d")) or 0)
+    hit20 = twenty.get("independent_macro_buy_hit_rate_pct", track.get("independent_macro_buy_hit_rate_20d_pct"))
     beats = isinstance(hit, (int, float)) and hit >= 50
     if beats:
-        headline = f"COMPRAR acertó el sentido de SPY a {days}d en {hit_txt} de {count} casos"
+        headline = f"COMPRAR acertó el sentido de SPY a {horizon_label} en {hit_txt} de {count} casos"
         tone = "good"
     else:
-        headline = f"COMPRAR no se confirmó a {days}d: SPY subió solo el {hit_txt} de {count} casos"
+        headline = f"COMPRAR no se confirmó a {horizon_label}: SPY subió solo el {hit_txt} de {count} casos"
         tone = "warn"
     detail = f"Retorno medio de SPY tras esas señales: {avg_txt}."
     if count20 > 0 and isinstance(hit20, (int, float)):
-        detail += f" A 20d: acierto {hit20:.0f}% en {count20} casos."
+        period = "20 sesiones" if sessions else "20d"
+        detail += f" A {period}: acierto {hit20:.0f}% en {count20} casos."
     detail += " No es la rentabilidad de una cartera NEXUS."
     return {
         "ready": True,
@@ -456,7 +461,7 @@ def track_record_thesis(track: Dict[str, Any] | None) -> Dict[str, Any]:
         "required_sample_size": required,
         "hit_rate_pct": hit,
         "avg_return_pct": avg,
-        "forward_days": days,
+        horizon_key: horizon,
         "beats_spy": beats,
         "buy_count_20d": count20,
         "hit_rate_20d_pct": hit20,

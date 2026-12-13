@@ -10,7 +10,7 @@ from typing import Any, Dict
 
 from config import REPORTS_DIR
 from paper_trading import summarize_paper_trading
-from signal_track_record import evaluate_track_record
+from signal_track_record import evaluate_session_track_record
 
 
 def _now_stamp() -> str:
@@ -24,10 +24,10 @@ def build_daily_report(snapshot: Dict[str, Any] | None = None) -> Dict[str, str]
     else:
         snap = snapshot
     data = snap["data"]
-    decision = snap["decision"]
-    rotation = snap["rotation"]
+    decision = snap.get("decision_dict") or snap["decision"]
+    rotation = snap.get("rotation_dict") or snap["rotation"]
     paper = summarize_paper_trading(limit=5)
-    track = evaluate_track_record(forward_days=5, limit=100)
+    track = snap.get("track_record") or evaluate_session_track_record()
 
     macro = decision.get("macro_action") or decision.get("action")
     ops = decision.get("operational_action") or decision.get("action")
@@ -62,12 +62,16 @@ def build_daily_report(snapshot: Dict[str, Any] | None = None) -> Dict[str, str]
         "",
         "PAPER TRADING",
         f"  Retorno NEXUS  : {paper.get('total_return_pct'):+.2f}%",
-        f"  Buy&Hold SPY   : {paper.get('benchmark_return_pct'):+.2f}%",
-        f"  Alpha vs SPY   : {paper.get('alpha_vs_spy_pct'):+.2f}%",
+        f"  Buy&Hold SPY   : {paper['benchmark_return_pct']:+.2f}%" if paper.get("benchmark_return_pct") is not None else "  Buy&Hold SPY   : —",
+        f"  Alpha vs SPY   : {paper['alpha_vs_spy_pct']:+.2f}%" if paper.get("alpha_vs_spy_pct") is not None else "  Alpha vs SPY   : —",
         "",
-        "TRACK RECORD",
-        f"  Muestras       : {track.get('sample_size', 0)}",
-        f"  Acierto macro  : {track.get('macro_buy_hit_rate_pct', '—')}%",
+        f"TRACK RECORD · {track.get('window_days', 180)} DÍAS",
+        *[
+            f"  {n} sesiones SPY: {h['sample_size']} evaluadas, {h['independent_sample_size']} no solapadas, "
+            f"{h['pending_count']} pendientes · Acierto macro: "
+            + (f"{h['macro_buy_hit_rate_pct']}%" if h.get("macro_buy_hit_rate_pct") is not None else "—")
+            for n, h in track.get("forward_horizons", {}).items()
+        ],
         "",
         "ALERTAS",
     ])

@@ -121,7 +121,7 @@ def build_snapshot(
     from risk_filters.news_feed import fetch_news_items
     from history import export_decision_snapshot
     from decision_intelligence import apply_stance_confidence
-    from signal_track_record import evaluate_track_record, history_buy_scale
+    from signal_track_record import evaluate_session_track_record, evaluate_track_record, history_buy_scale
 
     data = fetch_market_data(refresh=export, manual=export and not automatic)
     news_items = fetch_news_items(budget_seconds=18.0 if export else 8.0) if use_news else []
@@ -130,8 +130,9 @@ def build_snapshot(
     status, alerts = logic.evaluate()
     sentiment_result = getattr(logic, "sentiment_result", None)
     calendar = getattr(logic, "calendar_result", {}) or {}
-    track_record = evaluate_track_record(forward_days=5, limit=80)
-    history_scale, history_reason = history_buy_scale(track_record)
+    # El informe por cierres no recalibra las decisiones ni sus pesos.
+    calibration = evaluate_track_record(forward_days=5, limit=80)
+    history_scale, history_reason = history_buy_scale(calibration)
     decision = DecisionEngine(
         data,
         status,
@@ -164,7 +165,7 @@ def build_snapshot(
         "news_items": news_items,
         "headlines": [item["title"] for item in news_items],
         "export_paths": export_paths,
-        "track_record": track_record,
+        "track_record": evaluate_session_track_record(),
     }
 
 

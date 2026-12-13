@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from history_view import summarize_history
 from native_api import build_native_snapshot
+from signal_track_record import evaluate_session_track_record
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "native_snapshot.json"
@@ -35,6 +36,8 @@ def fixture_json() -> str:
         "captured_at_utc": CAPTURED_AT,
         "status_value": "BLOCKED",
         "alerts": ["Alerta sintética"],
+        # Un cálculo antiguo del motor no debe filtrarse al informe nuevo.
+        "track_record": {"forward_days": 5, "samples": [{"score": 99}]},
         "calendar": {
             "should_block_signals": True, "block_hours": 6, "time_quality": "oficial",
             "next_event": event, "events_detail": [event], "source": "fixture",
@@ -80,7 +83,20 @@ def fixture_json() -> str:
         "build_snapshot": raw,
         "load_history_jsonl": history_rows,
         "load_history_period": history_rows,
-        "evaluate_track_record": {},
+        "evaluate_session_track_record": evaluate_session_track_record(
+            rows=[
+                {"captured_at": "2025-12-01T15:00:00Z", "action": "COMPRAR"},
+                {"captured_at": "2025-12-30T15:00:00Z", "action": "ESPERAR"},
+                {"captured_at": "2026-01-07T15:00:00Z", "action": "COMPRAR"},
+            ],
+            price_series={
+                "fetched_at": CAPTURED_AT,
+                "points": [{"date": date, "close": close} for date, close in [
+                    ("2025-12-01", 100), ("2025-12-08", 105), ("2025-12-30", 110), ("2026-01-07", 100),
+                ]],
+            },
+            now=FixtureClock.now(timezone.utc),
+        ),
         "summarize_paper_trading": {
             "trade_count": 1, "valuation_count": 3, "legacy_count": 1,
             "trades": [{"kind": "rebalance", "allocation": {"SPY": 51.5, "CASH": 48.5}}],

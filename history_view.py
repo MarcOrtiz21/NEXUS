@@ -7,6 +7,7 @@ from __future__ import annotations
 import csv
 import json
 from collections import deque
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List
@@ -29,22 +30,25 @@ def _parse_timestamp(value: Any) -> datetime | None:
         return None
 
 
-def load_history_jsonl(path: Path = DECISIONS_HISTORY_JSONL, limit: int | None = None) -> List[Dict[str, Any]]:
+def iter_history_jsonl(path: Path = DECISIONS_HISTORY_JSONL) -> Iterator[Dict[str, Any]]:
+    """Recorre el histórico en orden de escritura sin cargarlo entero en memoria."""
     if not path.exists():
-        return []
-
-    rows: deque[Dict[str, Any]] = deque(maxlen=limit if limit is not None else None)
+        return
     with path.open("r", encoding="utf-8") as fh:
         for line in fh:
             line = line.strip()
             if not line:
                 continue
             try:
-                rows.append(json.loads(line))
+                row = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if isinstance(row, dict):
+                yield row
 
-    return list(rows)
+
+def load_history_jsonl(path: Path = DECISIONS_HISTORY_JSONL, limit: int | None = None) -> List[Dict[str, Any]]:
+    return list(deque(iter_history_jsonl(path), maxlen=limit))
 
 
 def load_history_period(

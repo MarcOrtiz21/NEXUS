@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import threading
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 from uuid import uuid4
@@ -57,6 +58,21 @@ def _asgi_request(app, method: str, path: str) -> tuple[int, dict[str, str], dic
         return status, headers, payload
 
     return asyncio.run(_run())
+
+
+class TrackRecordEndpointTests(unittest.TestCase):
+    def test_details_show_exact_targets_and_pending_without_extra_snapshots(self):
+        rows = [{"captured_at": "2026-11-23T12:00:00+00:00", "action": "COMPRAR"}]
+        prices = {"fetched_at": "2026-12-02T22:00:00Z",
+                  "points": [{"date": "2026-11-23", "close": 100}, {"date": "2026-12-01", "close": 102}]}
+        with mock.patch("signal_track_record.iter_history_jsonl", return_value=rows), \
+                mock.patch("signal_track_record.to_utc", return_value=datetime.fromisoformat(prices["fetched_at"])), \
+                mock.patch("chart_series.chart_series_service.daily_for_report", return_value=prices):
+            status, _, data = _asgi_request(web_dashboard.app, "GET", "/api/track-record")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["samples"][0]["target_session"], "2026-12-01")
+        self.assertEqual(data["samples"][0]["spy_forward_return_pct"], 2)
+        self.assertEqual(data["forward_horizons"]["20"]["pending_samples"][0]["reason"], "not_mature")
 
 
 class WebDashboardBusyTests(unittest.TestCase):

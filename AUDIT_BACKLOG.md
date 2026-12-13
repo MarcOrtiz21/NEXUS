@@ -67,7 +67,7 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Cobertura 100 % en vivo (o lista explícita de retirados) y test de que una clave huérfana en caché no aparece en `data["RotationCompanies"]`. Depende del punto 1.
 
-### [ ] 3. El historial de aciertos sale vacío aunque hay 277 muestras · `MEDIDO`
+### [x] 3. El historial de aciertos sale vacío aunque hay 277 muestras · `MEDIDO`
 
 **Qué pasa.** La app muestra «No hay suficientes snapshots separados». `evaluate_track_record(forward_days=5, limit=80)` (`utils.py` ~L130, `native_api.py` ~L298) mira solo las últimas 80 **filas**, que con decenas de capturas al día cubren muy pocos días. Con todo el historial: 277 evaluaciones, 7 independientes. Además el rendimiento a futuro exige que exista una captura 5-8 días después (`_forward_return`), así que depende de haber tenido la app abierta.
 
@@ -78,6 +78,8 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 4. Unificar las llamadas (`utils.py`, `native_api.py`, `web_dashboard.py` ~L291, `daily_report.py` ~L30) en una sola configuración.
 
 **Hecho cuando.** Test con historial sintético de 60 días y 30 capturas diarias → tamaño de muestra > 0 e independiente ≈ días/5. Test de que una captura sin otra posterior se liquida con la serie de precios. No cambia ninguna señal: solo la medición.
+
+**Verificado en 4D.** Informe de 180 días: última captura operativa por primer cierre NYSE estrictamente posterior, retorno entre ese cierre SPY y el de exactamente 5 o 20 sesiones después. Se distinguen evaluadas, no solapadas y pendientes (sin sustituir cierres ausentes ni usar velas parciales). `/api/native` envía el resumen; `/api/track-record`, el detalle. El score conserva la calibración previa de 80 filas. Comprobado en `tests/test_session_track_record.py`, HTTP ASGI, contrato Python/Swift y build release.
 
 ### [x] 4. Alertas basadas en series que ya no se publican (China M2 es de 2019) · `MEDIDO`
 
