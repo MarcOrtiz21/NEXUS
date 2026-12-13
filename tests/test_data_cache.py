@@ -116,7 +116,10 @@ class TieredCacheTests(unittest.TestCase):
         }
         self.assertTrue(_rotation_cache_usable(fresh))
         self.assertFalse(_rotation_cache_usable({**fresh, "RotationCompanies": {}}))
-        self.assertEqual(ROTATION_CACHE_KEYS, ("RotationCompanies",))
+        self.assertEqual(
+            ROTATION_CACHE_KEYS,
+            ("RotationCompanies", "RotationCompanies_CapturedAt", "RotationCompanies_AsOf", "failed_tickers"),
+        )
 
     def test_rotation_cache_does_not_count_unknown_tickers_as_coverage(self):
         from data_ingestion import _rotation_cache_complete

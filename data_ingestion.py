@@ -105,7 +105,15 @@ FAST_CACHE_KEYS = (
 )
 SPARKLINE_POINTS = 252
 
-ROTATION_CACHE_KEYS = ("RotationCompanies",)
+ROTATION_CACHE_KEYS = (
+    "RotationCompanies",
+    "RotationCompanies_CapturedAt",
+    "RotationCompanies_AsOf",
+    "failed_tickers",
+)
+ROTATION_FAILURE_THRESHOLD = 3
+ROTATION_FAILURE_COOLDOWN_SECONDS = 24 * 60 * 60
+_ROTATION_INTERNAL_KEYS = frozenset(ROTATION_CACHE_KEYS) - {"RotationCompanies"}
 
 # Cambia cuando se modifica el contrato de los bloques cacheados. Así no se
 # reutiliza un cache antiguo que, por ejemplo, no contiene nuevos proxies.
@@ -598,7 +606,12 @@ def _apply_cache_fallback(data: Dict[str, Any], cache: Dict[str, Any] | None) ->
     _apply_cached_forward_pe(data, cache, stale=stale)
     quality = data.get("DataQuality") if isinstance(data.get("DataQuality"), dict) else {}
     for key, value in cache.items():
-        if key.startswith("_") or key in {"DataQuality", "schema_version"} or key in PE_FORWARD_FIELDS:
+        if (
+            key.startswith("_")
+            or key in {"DataQuality", "schema_version"}
+            or key in PE_FORWARD_FIELDS
+            or key in _ROTATION_INTERNAL_KEYS
+        ):
             continue
         existing_q = quality.get(key) if isinstance(quality.get(key), dict) else {}
         existing_status = str(existing_q.get("status") or "").upper()
@@ -612,7 +625,8 @@ def _apply_cache_fallback(data: Dict[str, Any], cache: Dict[str, Any] | None) ->
         detail = "fallback desde cache local"
         if key in CACHE_METRIC_GROUPS:
             group_status = "STALE" if stale else "UNKNOWN"
-            _merge_metric_group_from_cache(data, key, value, group_status, detail)
+            fallback_stamp = cache.get("captured_at") if isinstance(cache.get("captured_at"), str) else None
+            _merge_metric_group_from_cache(data, key, value, group_status, detail, captured_at=fallback_stamp)
             continue
         should_fallback = data.get(key) in (None, {})
         if should_fallback and value not in (None, {}):
@@ -923,6 +937,131 @@ def _rotation_cache_usable(cache: Dict[str, Any] | None) -> bool:
     return _cache_is_fresh(cache, ROTATION_MARKET_CACHE_TTL_SECONDS) and _rotation_cache_present(cache)
 
 
+def _timestamp_age_seconds(stamp: Any, now: datetime) -> float | None:
+    parsed = parse_utc_timestamp(stamp)
+    if parsed is None:
+        return None
+    return max(0.0, to_utc(now).timestamp() - parsed.timestamp())
+
+
+def _sanitize_failed_tickers(raw: Any) -> Dict[str, Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return {}
+    clean: Dict[str, Dict[str, Any]] = {}
+    for ticker, entry in raw.items():
+        if not isinstance(ticker, str) or not ticker or not isinstance(entry, dict):
+            continue
+        count = entry.get("count")
+        last_attempt = entry.get("last_attempt")
+        if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+            continue
+        if not isinstance(last_attempt, str) or parse_utc_timestamp(last_attempt) is None:
+            continue
+        clean[ticker] = {"count": count, "last_attempt": last_attempt}
+    return clean
+
+
+def _is_ticker_in_cooldown(
+    failed_tickers: Dict[str, Dict[str, Any]],
+    ticker: str,
+    *,
+    now: datetime,
+) -> bool:
+    """Un símbolo con >= 3 fallos seguidos atribuibles al símbolo espera 24 h antes de reintentar."""
+    entry = failed_tickers.get(ticker)
+    if not isinstance(entry, dict):
+        return False
+    count = entry.get("count")
+    if isinstance(count, bool) or not isinstance(count, int) or count < ROTATION_FAILURE_THRESHOLD:
+        return False
+    last_dt = parse_utc_timestamp(entry.get("last_attempt"))
+    if last_dt is None:
+        return False
+    elapsed = (to_utc(now) - last_dt).total_seconds()
+    return 0.0 <= elapsed < ROTATION_FAILURE_COOLDOWN_SECONDS
+
+
+def _apply_rotation_cache(
+    data: Dict[str, Any],
+    cache: Dict[str, Any] | None,
+    *,
+    now: datetime,
+) -> None:
+    """Aplica la caché de empresas conservando la fecha y frescura real de cada símbolo (#1)."""
+    if not cache:
+        return
+    now_utc = to_utc(now)
+    source = str(cache.get("source") or "cache")
+    top_stamp = cache.get("captured_at") if isinstance(cache.get("captured_at"), str) else None
+    top_age = _age_seconds_for_payload(cache, now_utc, captured_at=top_stamp)
+    fallback_stamp = top_stamp
+    if fallback_stamp is None and isinstance(top_age, (int, float)):
+        fallback_stamp = (now_utc - timedelta(seconds=top_age)).isoformat(timespec="seconds")
+
+    raw_captured = cache.get("RotationCompanies_CapturedAt")
+    captured_map = {
+        str(k): str(v)
+        for k, v in (raw_captured.items() if isinstance(raw_captured, dict) else ())
+        if isinstance(k, str) and isinstance(v, str) and parse_utc_timestamp(v) is not None
+    }
+    raw_as_of = cache.get("RotationCompanies_AsOf")
+    as_of_map = {
+        str(k): str(v)
+        for k, v in (raw_as_of.items() if isinstance(raw_as_of, dict) else ())
+        if isinstance(k, str) and isinstance(v, str) and parse_observation_date(v) is not None
+    }
+    data["RotationCompanies_CapturedAt"] = dict(captured_map)
+    data["RotationCompanies_AsOf"] = dict(as_of_map)
+    data["failed_tickers"] = _sanitize_failed_tickers(cache.get("failed_tickers"))
+
+    cached_companies = cache.get("RotationCompanies")
+    if isinstance(cached_companies, dict):
+        merged = dict(data.get("RotationCompanies") or {})
+        for ticker, cached_metrics in cached_companies.items():
+            if not isinstance(cached_metrics, dict):
+                continue
+            current_metrics = merged.get(ticker)
+            metrics = dict(current_metrics) if isinstance(current_metrics, dict) else {}
+            for metric, cached_value in cached_metrics.items():
+                if metrics.get(metric) is None and cached_value is not None:
+                    metrics[metric] = cached_value
+            merged[ticker] = metrics
+
+            if metrics.get("price") is None:
+                _mark_quality(
+                    data,
+                    f"RotationCompanies.{ticker}",
+                    source,
+                    "MISSING",
+                    "sin datos en caché",
+                )
+                continue
+            ticker_stamp = captured_map.get(ticker) or fallback_stamp
+            if ticker_stamp:
+                data["RotationCompanies_CapturedAt"][ticker] = ticker_stamp
+            ticker_as_of = as_of_map.get(ticker)
+            ticker_age = _timestamp_age_seconds(ticker_stamp, now_utc)
+            if ticker_age is None:
+                ticker_age = top_age
+            is_fresh = ticker_age is not None and ticker_age <= ROTATION_MARKET_CACHE_TTL_SECONDS
+            status = "OK" if is_fresh else "STALE"
+            detail = "desde cache (fresh)" if is_fresh else "desde cache (último precio)"
+            _mark_quality(
+                data,
+                f"RotationCompanies.{ticker}",
+                source,
+                status,
+                detail,
+                captured_at=ticker_stamp,
+                as_of=ticker_as_of,
+            )
+        data["RotationCompanies"] = merged
+
+    if isinstance(top_age, (int, float)):
+        current_age = data.get("_cache_age_seconds")
+        data["_cache_age_seconds"] = max(float(current_age or 0), float(top_age))
+
+
 def _slow_cache_usable(cache: Dict[str, Any] | None) -> bool:
     # La capa macro cambia de contrato con más frecuencia que mercado/rotación.
     # Una caché antigua puede contener IPC interanual y, aun así, carecer de
@@ -1039,6 +1178,29 @@ def _yf_download(
             pass
 
 
+def _extract_close_frame(df: pd.DataFrame | None, tickers: list[str] | None = None) -> pd.DataFrame | None:
+    if df is None or not isinstance(df, pd.DataFrame) or df.empty or "Close" not in df.columns:
+        return None
+    close = df["Close"]
+    if isinstance(close, pd.Series):
+        if tickers and len(tickers) == 1:
+            return pd.DataFrame({tickers[0]: close}, index=close.index)
+        name = str(close.name) if close.name else None
+        return pd.DataFrame({name: close}, index=close.index) if name else None
+    return close if isinstance(close, pd.DataFrame) else None
+
+
+def _normalize_single_ticker_ohlc(frame: pd.DataFrame, ticker: str) -> pd.DataFrame:
+    """Convierte un DataFrame OHLC plano de un único ticker a MultiIndex (campo, ticker)."""
+    if isinstance(frame.columns, pd.MultiIndex) or "Close" not in frame.columns:
+        return frame
+    if isinstance(frame["Close"], pd.Series):
+        normalized = frame.copy()
+        normalized.columns = pd.MultiIndex.from_tuples([(str(col), ticker) for col in frame.columns])
+        return normalized
+    return frame
+
+
 def _yf_download_batches(
     tickers: list[str],
     *,
@@ -1057,12 +1219,36 @@ def _yf_download_batches(
 
     with ThreadPoolExecutor(max_workers=min(max_workers, len(chunks))) as executor:
         candidates = list(executor.map(fetch, chunks))
-    frames = [frame for frame in candidates if isinstance(frame, pd.DataFrame) and not frame.empty]
+
+    frames: list[pd.DataFrame] = []
+    successful_batch_tickers: set[str] = set()
+    failed_batch_tickers: set[str] = set()
+    for chunk, raw_frame in zip(chunks, candidates):
+        if not isinstance(raw_frame, pd.DataFrame) or raw_frame.empty:
+            failed_batch_tickers.update(chunk)
+            continue
+        frame = _normalize_single_ticker_ohlc(raw_frame, chunk[0]) if len(chunk) == 1 else raw_frame
+        close_part = _extract_close_frame(frame, chunk)
+        if close_part is not None:
+            has_any_valid = any(
+                ticker in close_part.columns and not close_part[ticker].dropna().empty
+                for ticker in chunk
+            )
+        else:
+            has_any_valid = bool(not frame.dropna(how="all").empty)
+        if not has_any_valid:
+            failed_batch_tickers.update(chunk)
+            continue
+        frames.append(frame)
+        successful_batch_tickers.update(chunk)
+
     if not frames:
         return None
     merged = pd.concat(frames, axis=1).sort_index()
     if merged.columns.duplicated().any():
         merged = merged.loc[:, ~merged.columns.duplicated()]
+    merged.attrs["successful_batch_tickers"] = successful_batch_tickers
+    merged.attrs["failed_batch_tickers"] = failed_batch_tickers
     return merged
 
 
@@ -1282,7 +1468,10 @@ def _calculate_asset_metrics(df_close: pd.DataFrame, ticker: str) -> Dict[str, f
     if series.empty:
         return metrics
 
-    metrics["price"] = float(series.iloc[-1])
+    last_price = _finite_float(series.iloc[-1])
+    if last_price is None or last_price <= 0:
+        return metrics
+    metrics["price"] = last_price
     if len(series) >= 20:
         metrics["ma20"] = float(series.tail(20).mean())
         returns = series.pct_change().dropna().tail(20)
@@ -2135,6 +2324,9 @@ def fetch_market_data(
         "Series_AsOf": {},
         "Series_CapturedAt": {},
         "Series_ObservedAt": {},
+        "RotationCompanies_CapturedAt": {},
+        "RotationCompanies_AsOf": {},
+        "failed_tickers": {},
         "DataQuality": {},
         "Assets": {
             ticker: {
@@ -2446,44 +2638,139 @@ def fetch_market_data(
             "Usando cache de empresas de rotación (%s)...",
             "fresca" if use_rotation_cache else "caducada",
         )
-        _apply_tier_cache(data, rotation_cache, ROTATION_CACHE_KEYS, stale=not use_rotation_cache)
+        _apply_rotation_cache(data, rotation_cache, now=now_utc)
 
-    missing_company_tickers = [
+    failed_tickers = data.setdefault("failed_tickers", {})
+    eligible_company_tickers = [
         ticker for ticker in company_tickers
-        if (data["RotationCompanies"].get(ticker) or {}).get("price") is None
+        if not _is_ticker_in_cooldown(failed_tickers, ticker, now=now_utc)
     ]
-    company_download_tickers = (
-        company_tickers if not rotation_complete else missing_company_tickers
+
+    def _company_is_fresh(ticker: str) -> bool:
+        if (data["RotationCompanies"].get(ticker) or {}).get("price") is None:
+            return False
+        stamp = data["RotationCompanies_CapturedAt"].get(ticker)
+        age = _timestamp_age_seconds(stamp, now_utc)
+        if age is None and rotation_cache:
+            raw_age = rotation_cache.get("_cache_age_seconds")
+            age = float(raw_age) if isinstance(raw_age, (int, float)) else None
+        return age is not None and age <= ROTATION_MARKET_CACHE_TTL_SECONDS
+
+    fresh_eligible_count = sum(1 for ticker in eligible_company_tickers if _company_is_fresh(ticker))
+    rotation_eligible_complete = (
+        bool(eligible_company_tickers)
+        and fresh_eligible_count / len(eligible_company_tickers) >= 0.90
     )
-    if refresh and company_download_tickers:
+    if not refresh:
+        company_download_tickers: list[str] = []
+    elif manual or not use_rotation_cache or not rotation_eligible_complete:
+        company_download_tickers = list(eligible_company_tickers)
+    else:
+        company_download_tickers = []
+
+    if company_download_tickers:
         logging.info(
             "Descargando detalle de %s empresas de rotación (yfinance, 2 años)...",
             len(company_download_tickers),
         )
         company_df = _yf_download_batches(company_download_tickers)
-        if company_df is not None and not company_df.empty and "Close" in company_df.columns:
-            company_close = company_df["Close"]
+        company_close = _extract_close_frame(company_df, company_download_tickers)
+        if company_close is not None and not company_close.empty:
             fresh_company_metrics = {
                 ticker: _calculate_asset_metrics(company_close, ticker)
                 for ticker in company_download_tickers
             }
-            data["RotationCompanies"].update(fresh_company_metrics)
-            for ticker, metrics in fresh_company_metrics.items():
-                status = "OK" if metrics.get("price") is not None else "MISSING"
-                _mark_quality(data, f"RotationCompanies.{ticker}", f"yfinance:{ticker}", status)
-            rotation_cache_updated = any(
-                metrics.get("price") is not None
-                for metrics in fresh_company_metrics.values()
-            )
-            company_sparks = _build_sparklines(company_close, tickers=company_download_tickers)
-            company_ohlc = _build_ohlc_sparklines(
-                company_df, company_close, tickers=company_download_tickers
-            )
-            merged = {**(company_sparks or {}), **(company_ohlc or {})}
-            if merged:
-                data["PriceSparklines"] = {**(data.get("PriceSparklines") or {}), **merged}
+            succeeded_tickers = [
+                ticker for ticker, metrics in fresh_company_metrics.items()
+                if metrics.get("price") is not None
+            ]
+            if succeeded_tickers:
+                # Solo penalizar fallos en lotes que sí devolvieron algún precio válido;
+                # una caída del proveedor o timeout de lote no penaliza a sus símbolos (#1).
+                if "successful_batch_tickers" in company_df.attrs:
+                    penalizable_tickers = set(company_df.attrs["successful_batch_tickers"])
+                else:
+                    penalizable_tickers = set(company_download_tickers)
+
+                for ticker in company_download_tickers:
+                    metrics = fresh_company_metrics[ticker]
+                    if metrics.get("price") is not None:
+                        data["RotationCompanies"][ticker] = metrics
+                        data["RotationCompanies_CapturedAt"][ticker] = captured_at
+                        ticker_as_of = _series_last_date(company_close, ticker)
+                        if ticker_as_of:
+                            data["RotationCompanies_AsOf"][ticker] = ticker_as_of
+                        failed_tickers.pop(ticker, None)
+                        _mark_quality(
+                            data,
+                            f"RotationCompanies.{ticker}",
+                            f"yfinance:{ticker}",
+                            "OK",
+                            captured_at=captured_at,
+                            as_of=ticker_as_of,
+                        )
+                    else:
+                        # Conservar último precio y fecha real: el éxito de otro lote nunca rejuvenece este símbolo.
+                        if ticker in penalizable_tickers:
+                            prev = failed_tickers.get(ticker) if isinstance(failed_tickers.get(ticker), dict) else {}
+                            prev_count = (
+                                prev.get("count")
+                                if isinstance(prev.get("count"), int) and not isinstance(prev.get("count"), bool)
+                                else 0
+                            )
+                            failed_tickers[ticker] = {
+                                "count": prev_count + 1,
+                                "last_attempt": captured_at,
+                            }
+                        prev_price = (data["RotationCompanies"].get(ticker) or {}).get("price")
+                        if prev_price is not None:
+                            real_stamp = data["RotationCompanies_CapturedAt"].get(ticker)
+                            real_as_of = data["RotationCompanies_AsOf"].get(ticker)
+                            real_age = _timestamp_age_seconds(real_stamp, now_utc)
+                            if real_age is None and rotation_cache:
+                                raw_age = rotation_cache.get("_cache_age_seconds")
+                                real_age = float(raw_age) if isinstance(raw_age, (int, float)) else None
+                            real_status = (
+                                "OK"
+                                if (real_age is not None and real_age <= ROTATION_MARKET_CACHE_TTL_SECONDS)
+                                else "STALE"
+                            )
+                            _mark_quality(
+                                data,
+                                f"RotationCompanies.{ticker}",
+                                f"yfinance:{ticker}",
+                                real_status,
+                                "último precio conservado tras fallo en descarga",
+                                captured_at=real_stamp,
+                                as_of=real_as_of,
+                            )
+                        else:
+                            _mark_quality(
+                                data,
+                                f"RotationCompanies.{ticker}",
+                                f"yfinance:{ticker}",
+                                "MISSING",
+                                "sin respuesta del proveedor",
+                            )
+
+                rotation_cache_updated = True
+                company_sparks = _build_sparklines(company_close, tickers=succeeded_tickers)
+                company_ohlc = _build_ohlc_sparklines(
+                    company_df, company_close, tickers=succeeded_tickers
+                )
+                merged = {**(company_sparks or {}), **(company_ohlc or {})}
+                if merged:
+                    data["PriceSparklines"] = {**(data.get("PriceSparklines") or {}), **merged}
+            elif not _rotation_cache_complete(rotation_cache):
+                _mark_quality(data, "RotationCompanies", "yfinance:companies", "MISSING", "sin respuesta a tiempo")
         elif not _rotation_cache_complete(rotation_cache):
             _mark_quality(data, "RotationCompanies", "yfinance:companies", "MISSING", "sin respuesta a tiempo")
+
+    if have_rotation or company_download_tickers:
+        for ticker in company_tickers:
+            q_key = f"RotationCompanies.{ticker}"
+            if (data["RotationCompanies"].get(ticker) or {}).get("price") is None and q_key not in data["DataQuality"]:
+                _mark_quality(data, q_key, "yfinance:companies", "MISSING", "sin datos")
 
     # ─── 2. PER del S&P 500 / Large Cap USA ───
     if have_slow:
@@ -2922,24 +3209,69 @@ def fetch_market_data(
         macro_freshness["as_of"] = obs_as_of
     company_metrics = data.get("RotationCompanies") or {}
     company_total = len(company_tickers)
-    company_available = sum(
+    company_fresh = 0
+    company_stale = 0
+    company_ages: list[float] = []
+    for ticker in company_tickers:
+        if (company_metrics.get(ticker) or {}).get("price") is None:
+            continue
+        ticker_stamp = (data.get("RotationCompanies_CapturedAt") or {}).get(ticker)
+        ticker_age = _timestamp_age_seconds(ticker_stamp, now_utc)
+        if ticker_age is None and rotation_cache:
+            raw_age = rotation_cache.get("_cache_age_seconds")
+            ticker_age = float(raw_age) if isinstance(raw_age, (int, float)) else None
+        if ticker_age is not None:
+            company_ages.append(ticker_age)
+        if ticker_age is not None and ticker_age <= ROTATION_MARKET_CACHE_TTL_SECONDS:
+            company_fresh += 1
+        else:
+            company_stale += 1
+
+    company_available = company_fresh + company_stale
+    company_missing = company_total - company_available
+    company_cooldown = sum(
         1 for ticker in company_tickers
-        if (company_metrics.get(ticker) or {}).get("price") is not None
+        if _is_ticker_in_cooldown(data.get("failed_tickers") or {}, ticker, now=now_utc)
     )
-    company_freshness = _layer_freshness(
-        "Empresas",
-        rotation_cache,
-        live=rotation_cache_updated,
-        present=company_available > 0,
-        ttl=ROTATION_MARKET_CACHE_TTL_SECONDS,
-    )
-    company_freshness.update({
+    if company_available == 0:
+        company_status = "MISSING"
+        company_age_seconds = None
+    else:
+        if rotation_cache_updated:
+            company_age_seconds = 0
+        elif company_ages:
+            company_age_seconds = int(round(min(company_ages)))
+        else:
+            raw_age = (rotation_cache or {}).get("_cache_age_seconds")
+            company_age_seconds = int(round(raw_age)) if isinstance(raw_age, (int, float)) else None
+        if company_fresh == 0:
+            company_status = "STALE"
+        elif company_fresh == company_total:
+            company_status = "OK"
+        else:
+            company_status = "PARTIAL"
+
+    company_as_of_dates = [
+        parsed.isoformat()
+        for ticker in company_tickers
+        for parsed in (parse_observation_date((data.get("RotationCompanies_AsOf") or {}).get(ticker)),)
+        if parsed is not None
+    ]
+    company_freshness: Dict[str, Any] = {
+        "label": "Empresas",
+        "age_seconds": company_age_seconds,
+        "status": company_status,
+        "ttl_seconds": ROTATION_MARKET_CACHE_TTL_SECONDS,
         "available": company_available,
         "total": company_total,
+        "fresh": company_fresh,
+        "stale": company_stale,
+        "missing": company_missing,
+        "cooldown": company_cooldown,
         "coverage_pct": round(company_available / company_total * 100, 1) if company_total else None,
-    })
-    if 0 < company_available < company_total and company_freshness["status"] == "OK":
-        company_freshness["status"] = "PARTIAL"
+    }
+    if company_as_of_dates:
+        company_freshness["as_of"] = max(company_as_of_dates)
 
     market_eval = _evaluate_market_cache_state(
         data,

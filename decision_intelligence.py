@@ -228,8 +228,28 @@ def freshness_layers(data: Dict[str, Any] | None) -> Dict[str, Any]:
         age_label = format_age_label(age) if status != "MISSING" else "sin dato"
         available = item.get("available")
         total = item.get("total")
+        fresh = item.get("fresh")
+        stale = item.get("stale")
+        missing = item.get("missing")
+        cooldown = item.get("cooldown")
         coverage_pct = item.get("coverage_pct")
-        if isinstance(available, int) and isinstance(total, int) and total > 0:
+        if (
+            key == "companies"
+            and isinstance(total, int)
+            and total > 0
+            and isinstance(fresh, int)
+            and isinstance(stale, int)
+            and isinstance(missing, int)
+        ):
+            company_parts = [f"{fresh}/{total} act."]
+            if stale > 0:
+                company_parts.append(f"{stale} últ. precio")
+            if missing > 0:
+                company_parts.append(f"{missing} sin datos")
+            if status != "MISSING":
+                company_parts.append(age_label)
+            age_label = " · ".join(company_parts)
+        elif isinstance(available, int) and isinstance(total, int) and total > 0:
             age_label = f"{available}/{total} · {age_label}"
         if key == "macro" and as_of:
             obs = format_obs_date(str(as_of))
@@ -239,7 +259,7 @@ def freshness_layers(data: Dict[str, Any] | None) -> Dict[str, Any]:
             obs = format_obs_date(str(as_of))
             if obs:
                 age_label = f"{age_label} · ses. {obs}" if status != "MISSING" else f"ses. {obs}"
-        layers.append({
+        layer_entry: Dict[str, Any] = {
             "id": key,
             "label": label,
             "age_seconds": age,
@@ -249,7 +269,15 @@ def freshness_layers(data: Dict[str, Any] | None) -> Dict[str, Any]:
             "available": available,
             "total": total,
             "coverage_pct": coverage_pct,
-        })
+        }
+        if key == "companies":
+            layer_entry.update({
+                "fresh": fresh,
+                "stale": stale,
+                "missing": missing,
+                "cooldown": cooldown,
+            })
+        layers.append(layer_entry)
     if not raw and isinstance(data.get("_cache_age_seconds"), (int, float)):
         age = data["_cache_age_seconds"]
         layers = [{

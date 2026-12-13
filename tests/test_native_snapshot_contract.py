@@ -51,7 +51,16 @@ def fixture_json() -> str:
             "Freshness": {
                 "market": {"status": "OK", "age_seconds": 15, "as_of": "2026-01-07"},
                 "macro": {"status": "OK", "age_seconds": 120, "as_of": "2026-01-07"},
-                "companies": {"status": "PARTIAL", "age_seconds": 240, "available": 1, "total": 2},
+                "companies": {
+                    "status": "PARTIAL",
+                    "age_seconds": 240,
+                    "available": 1,
+                    "total": 2,
+                    "fresh": 1,
+                    "stale": 0,
+                    "missing": 1,
+                    "cooldown": 0,
+                },
             },
             "PriceSparklines": {"SPY": [{"date": "2026-01-08", "value": 123.45}]},
             "GoldOfficialDemand": {

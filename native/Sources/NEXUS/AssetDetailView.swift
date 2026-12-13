@@ -505,7 +505,9 @@ struct AssetDetailView: View {
                     .foregroundStyle(NexusTheme.muted)
             }
             let companyLayer = store.snapshot?.freshness?.layers?.first { $0.key == "companies" }
-            Text("Datos del cesto: \(companyLayer?.status ?? "UNKNOWN") · \(companyLayer?.ageLabel ?? "sin fecha"). No es una cotización en tiempo real.")
+            let companyDetail = PresentationPolicy.companiesFreshnessSummary(layer: companyLayer)
+                ?? (companyLayer?.ageLabel ?? "sin fecha")
+            Text("Datos del cesto: \(companyLayer?.status ?? "UNKNOWN") · \(companyDetail). No es una cotización en tiempo real.")
                 .font(.caption2).foregroundStyle(NexusTheme.muted)
 
             HStack(spacing: 8) {

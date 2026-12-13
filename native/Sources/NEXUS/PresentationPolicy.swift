@@ -231,6 +231,22 @@ enum PresentationPolicy {
         return nil
     }
 
+    /// Desglose completo de cobertura de empresas sin ocultar fallos del total (#1).
+    static func companiesFreshnessSummary(layer: FreshnessLayer?) -> String? {
+        guard let layer, let total = layer.total, total > 0 else { return nil }
+        if let fresh = layer.fresh, let stale = layer.stale, let missing = layer.missing {
+            var base = "Empresas: \(fresh)/\(total) actualizadas · \(stale) con último precio · \(missing) sin datos"
+            if let cooldown = layer.cooldown, cooldown > 0 {
+                base += " (\(cooldown) en espera 24 h)"
+            }
+            return base
+        }
+        if let available = layer.available {
+            return "Empresas: \(available)/\(total) disponibles"
+        }
+        return nil
+    }
+
     /// Decide si conviene actualizar al arrancar o tras reposo respetando la vigencia
     /// por sesión (un sábado con el cierre del viernes OK no está atrasado).
     static func isSnapshotBehind(_ snapshot: NativeSnapshot?, refreshIntervalSeconds: Double) -> Bool {

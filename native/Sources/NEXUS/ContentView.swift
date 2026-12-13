@@ -277,7 +277,7 @@ struct ContentView: View {
             .lineLimit(1)
             .frame(minWidth: 0, maxWidth: 220, alignment: .trailing)
             .layoutPriority(-1)
-            .help("\(store.engineStatus) · \(store.snapshot?.freshness?.headline ?? "")")
+            .help(toolbarFreshnessTooltip)
 
             if store.loading {
                 ProgressView()
@@ -308,6 +308,15 @@ struct ContentView: View {
                 Task { await store.refresh(persist: true) }
             }
         }
+    }
+
+    private var toolbarFreshnessTooltip: String {
+        let base = "\(store.engineStatus) · \(store.snapshot?.freshness?.headline ?? "")"
+        let companiesLayer = store.snapshot?.freshness?.layers?.first { $0.key == "companies" }
+        if let summary = PresentationPolicy.companiesFreshnessSummary(layer: companiesLayer) {
+            return "\(base)\n\(summary)"
+        }
+        return base
     }
 
     private var toolbarNavigationMinimal: some View {

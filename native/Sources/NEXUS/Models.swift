@@ -240,10 +240,14 @@ struct FreshnessLayer: Codable, Identifiable {
     let asOf: String?
     let available: Int?
     let total: Int?
+    let fresh: Int?
+    let stale: Int?
+    let missing: Int?
+    let cooldown: Int?
     let coveragePct: Double?
 
     enum CodingKeys: String, CodingKey {
-        case label, status, available, total
+        case label, status, available, total, fresh, stale, missing, cooldown
         case key = "id"
         case ageSeconds = "age_seconds"
         case ageLabel = "age_label"
