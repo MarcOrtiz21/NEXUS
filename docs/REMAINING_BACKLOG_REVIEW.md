@@ -41,15 +41,28 @@ que pruebe las rutas equivalentes en los sistemas donde existen.
   un borrado automático ni se probó sobre la caché real.
 * #24/#25: cobertura y mantenimiento son informativos, no criterios de
   entrada. No cambiar las reglas con el pretexto de mejorar la visibilidad.
-* #27: faltan criterios de equivalencia para fallback de FRED. VIXCLS es
-  cierre, SP500 no es SPY, y DGS10/DEXUSEU son diarios. No sustituir por
-  parecido de nombre o si no se preserva la frescura y procedencia esperadas.
+* #27: cuando falta ^TNX y la ingesta macro ya obtuvo DGS10,
+  el API puede mostrarlo aparte en `intelligence.daily_references`, con fecha
+  de observación y procedencia H.15, sin rellenar US10Y ni alterar la curva.
+  [DGS10 (FRED)](https://fred.stlouisfed.org/series/DGS10) es la observación
+  diaria del rendimiento a plazo constante, no el cierre oficial de ^TNX.
+  [VIXCLS (FRED)](https://fred.stlouisfed.org/series/VIXCLS) sí es el cierre
+  diario de CBOE; hay validación de referencia en tests, pero el motor no
+  descarga esa serie hoy. Se difiere hasta disponer de una vía fuera del
+  camino crítico (la consulta FRED existente tiene timeout de 10 s). No se
+  incorpora SP500 como sustituto de SPY ni se cambia el origen de EUR/USD.
+  No tratar referencias con fechas distintas como una sesión común.
 * #36: falta decidir si completar traducciones o retirar opciones incompletas.
 * #37: un ajuste anterior de vista se usa como fallback, y el cliente conserva
   su propia última pestaña. No se cambian defaults del motor; los valores
   antiguos de intervalo siguen siendo válidos, incluidos los personalizados.
-* #39: tratar descubrimiento, enlaces, ordenación y cursor como cambios
-  pequeños y verificables en su pantalla; no solapar con Historial/Estado/UI.
+* #39: el candidato más acotado es una pista visible encima de
+  las filas existentes en Seguimiento: «Pulsa un activo para abrir su ficha».
+  Ya hay chevrón por fila y botón/ayuda, así que no añadir una segunda acción.
+  Rotación y el Informe ya muestran el destino en ayudas o «Ver ficha».
+  Se excluye por ahora búsqueda/ordenación de Historial, cursor compartido
+  con inspector y solapamiento Informe/Resumen. El backlog sitúa este punto
+  después de 29–35; no anticipar cambios antes del cierre de presentación.
 * #42: comprobaciones de toolchain efectuadas sin actualizar dependencias.
   Elegir autoridad común de versiones y lint opcional es trabajo separado.
 * #43: se evita crear probabilidades de oro a partir de datos ausentes; no

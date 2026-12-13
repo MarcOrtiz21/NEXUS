@@ -480,10 +480,10 @@ class YieldCurveAlignmentTests(unittest.TestCase):
         self.assertEqual(res["status"], "DISCONTINUED")
         self.assertEqual(res["as_of"], "2026-03-01")
 
-    @patch("logic_engine.check_macro_events", return_value=NO_CALENDAR_EVENT)
-    def test_fetch_keeps_tnx_intraday_and_leaves_spread_none_when_fred_dates_mismatch(self, _mock_cal):
+    def _fetch_dated_rates(self, tnx):
         now = _et(2026, 3, 17, 11, 0)
-        fast = _complete_fast("2026-03-17")  # US10Y (^TNX) = 4.80
+        fast = _complete_fast("2026-03-17")
+        fast["US10Y"] = tnx
         rotation = {"schema_version": CACHE_SCHEMA_VERSION, "_cache_age_seconds": 60, "RotationCompanies": {"AAPL": {"price": 210.0}}}
 
         def load_tier(path):
@@ -514,7 +514,20 @@ class YieldCurveAlignmentTests(unittest.TestCase):
              patch("data_ingestion.fetch_gold_revision_diagnostics", return_value={}), \
              patch("data_ingestion._save_market_cache"), \
              patch("data_ingestion._save_tier_cache"):
-            data = fetch_market_data(refresh=True, now=now)
+            return fetch_market_data(refresh=True, now=now)
+
+    def test_fetch_exposes_daily_reference_only_when_tnx_absent(self):
+        data = self._fetch_dated_rates(None)
+        self.assertIsNone(data["US10Y"])
+        self.assertIsNone(data["Yield_Curve_Spread"])
+        ref = data["DailyReferences"][0]
+        self.assertEqual((ref["series_id"], ref["observed_date"], ref["value"]), ("DGS10", "2026-03-16", 4.30))
+        self.assertTrue(ref["reference_only"])
+
+    @patch("logic_engine.check_macro_events", return_value=NO_CALENDAR_EVENT)
+    def test_fetch_keeps_tnx_intraday_and_leaves_spread_none_when_fred_dates_mismatch(self, _mock_cal):
+        data = self._fetch_dated_rates(4.80)
+        self.assertNotIn("DailyReferences", data)
 
         # ^TNX se mantiene como nivel intradía; el diferencial queda None con motivo
         self.assertEqual(data["US10Y"], 4.80)

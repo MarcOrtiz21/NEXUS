@@ -466,6 +466,7 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
             "score_attribution": score_attribution(data, decision),
             "anomalies": detect_market_anomalies(data),
             "data_quality": data_quality_summary(data),
+            **({"daily_references": data["DailyReferences"]} if data.get("DailyReferences") else {}),
             "freshness": freshness,
             "track_thesis": track_record_thesis(track_record),
         },
