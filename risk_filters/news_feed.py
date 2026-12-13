@@ -29,6 +29,14 @@ from config import RSS_FEEDS, NEWSAPI_KEY
 from rotation_catalog import ROTATION_COMPANY_TICKERS
 from risk_filters.sentiment import enrich_news_items_with_tone
 
+# La telemetría es opcional: este módulo también se usa sin el motor nativo.
+try:
+    from engine_status import record_source as _record_source
+except ModuleNotFoundError as exc:
+    if exc.name != "engine_status":
+        raise
+    _record_source = None
+
 LOW_RELEVANCE_CALENDAR_TERMS = [
     "national day", "holiday", "bank holiday", "constitution day", "independence day",
     "victory day", "labor day", "labour day",
@@ -280,7 +288,9 @@ def _diversify_by_source(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return result
 
 
-def _fetch_newsapi_items(max_items: int = 20, *, timeout: float = 10.0) -> List[Dict[str, Any]]:
+def _fetch_newsapi_items(
+    max_items: int = 20, *, timeout: float = 10.0, raise_errors: bool = False,
+) -> List[Dict[str, Any]]:
     if not NEWSAPI_KEY:
         return []
 
@@ -318,6 +328,8 @@ def _fetch_newsapi_items(max_items: int = 20, *, timeout: float = 10.0) -> List[
         logging.info(f"NewsAPI aportó {len(items)} titulares.")
         return items
     except Exception as exc:
+        if raise_errors:
+            raise
         logging.warning("Error al consultar NewsAPI: %s", type(exc).__name__)
         return []
 
@@ -343,11 +355,39 @@ _NEWS_CACHE: dict[tuple[Any, ...], tuple[float, list[dict[str, Any]]]] = {}
 _MAX_CACHE_KEYS = 4
 
 
-def _with_budget(fetch, deadline: float | None, cap: float, *args):
-    timeout = cap if deadline is None else min(cap, deadline - monotonic())
+def _with_budget(fetch, deadline: float | None, cap: float, *args, **kwargs):
+    started = monotonic()
+    timeout = cap if deadline is None else min(cap, deadline - started)
     if timeout <= 0:
-        return None
-    return fetch(*args, timeout=timeout)
+        return None, 0.0, "skipped", None
+    try:
+        value = fetch(*args, timeout=timeout, **kwargs)
+        return value, 1000 * (monotonic() - started), "ok", None
+    except Exception as exc:
+        # No devolver el texto: algunas excepciones incluyen credenciales en su URL.
+        return None, 1000 * (monotonic() - started), "error", type(exc).__name__
+
+
+def _record_news_source(
+    name: str, *, status: str, duration_ms: float, items: int,
+    error_type: str | None = None, cached_at_utc: str | None = None,
+) -> None:
+    if _record_source is not None:
+        try:
+            _record_source(name, status=status, duration_ms=duration_ms, items=items,
+                           error_type=error_type, cached_at_utc=cached_at_utc)
+        except Exception as exc:
+            logging.debug("Diagnóstico de noticias no disponible: %s", type(exc).__name__)
+
+
+def _record_cached_news(rows: list[dict[str, Any]]) -> None:
+    counts: dict[str, tuple[int, str | None]] = {}
+    for row in rows:
+        name = "newsapi" if row.get("provider") == "newsapi" else f"rss:{row.get('source') or 'RSS'}"
+        count, captured = counts.get(name, (0, row.get("captured_at")))
+        counts[name] = (count + 1, captured)
+    for name, (count, captured) in counts.items():
+        _record_news_source(name, status="cached", duration_ms=0, items=count, cached_at_utc=captured)
 
 
 def _news_from_cache(rows: list[dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -374,6 +414,8 @@ def fetch_news_items(
     with _NEWS_CACHE_LOCK:
         cached = _NEWS_CACHE.get(key)
     if not force_refresh and cached is not None and started - cached[0] < NEWS_CACHE_TTL_SECONDS:
+        if _record_source is not None:
+            _record_cached_news(cached[1])
         return _news_from_cache(cached[1])
 
     if feedparser is None:
@@ -383,7 +425,7 @@ def fetch_news_items(
     # ocupan su grupo. El tiempo de espera del llamador no depende del de cierre
     # de los workers: solicitudes que siguen en red no se esperan al acabar.
     captured_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    api_future = _NEWSAPI_POOL.submit(_with_budget, _fetch_newsapi_items, deadline, 10.0)
+    api_future = _NEWSAPI_POOL.submit(_with_budget, _fetch_newsapi_items, deadline, 10.0, raise_errors=True)
     rss_futures = [
         _RSS_POOL.submit(_with_budget, _parse_rss_feed, deadline, 4.0, url)
         for url, _, _ in feeds
@@ -397,23 +439,26 @@ def fetch_news_items(
     if pending:
         logging.info("Presupuesto de noticias agotado; se omiten fuentes pendientes.")
 
-    def result_or_none(task: Future, source: str):
+    def source_result(task: Future, name: str):
         if task not in completed:
-            return None
-        try:
-            return task.result()
-        except Exception as exc:
-            logging.warning("Error al leer %s: %s", source, type(exc).__name__)
-            return None
+            result = None, 1000 * (monotonic() - started), "skipped", "Deadline"
+        else:
+            result = task.result()
+        if result[2] == "error":
+            logging.warning("Error al leer %s: %s", name, result[3])
+        return result
 
     rss_items: list[dict[str, Any]] = []
     seen: set[str] = set()
     # El orden editorial y la precedencia de los duplicados no dependen de qué
     # petición termine antes.
     for (_, source, base_weight), task in zip(feeds, rss_futures):
-        feed = result_or_none(task, source)
+        name = f"rss:{source}"
+        feed, duration, status, error = source_result(task, name)
         if feed is None:
+            _record_news_source(name, status=status, duration_ms=duration, items=0, error_type=error)
             continue
+        previous_count = len(rss_items)
         try:
             for entry in feed.entries[:max_per_feed]:
                 title = entry.get("title", "").strip()
@@ -436,8 +481,14 @@ def fetch_news_items(
                 }))
         except Exception as exc:
             logging.warning("Error al leer RSS %s: %s", source, type(exc).__name__)
+            status, error = "partial" if len(rss_items) > previous_count else "error", type(exc).__name__
+        _record_news_source(name, status=status, duration_ms=duration,
+                            items=len(rss_items) - previous_count, error_type=error)
 
-    api_items = result_or_none(api_future, "NewsAPI") or []
+    api_rows, duration, status, error = source_result(api_future, "newsapi")
+    api_items = api_rows or []
+    _record_news_source("newsapi", status=status if NEWSAPI_KEY else "disabled",
+                        duration_ms=duration, items=len(api_items), error_type=error)
     merged: list[dict[str, Any]] = []
     seen.clear()
     for item in api_items + rss_items:

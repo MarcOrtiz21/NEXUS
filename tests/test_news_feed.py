@@ -174,7 +174,7 @@ class NewsFeedPerformanceTests(unittest.TestCase):
                 second_started.set()
             return SimpleNamespace(entries=[{"title": "Duplicado SPY"}])
 
-        def api(*, timeout):
+        def api(*, timeout, **kwargs):
             api_started.set()
             return []
 
@@ -196,7 +196,7 @@ class NewsFeedPerformanceTests(unittest.TestCase):
                 return SimpleNamespace(entries=[{"title": "No debe aparecer"}])
             raise OSError("caída aislada de RSS")
 
-        def api(*, timeout):
+        def api(*, timeout, **kwargs):
             self.assertLessEqual(timeout, 0.5)
             return [{"title": "NewsAPI sano", "source": "Wire", "weight": 1.3}]
 
@@ -217,6 +217,29 @@ class NewsFeedPerformanceTests(unittest.TestCase):
             self.assertEqual(fetch_news_items(), [])
             self.assertEqual(fetch_news_items(), [])
         self.assertEqual(rss.call_count, 4)
+
+    def test_diagnostics_record_only_safe_provider_information(self):
+        def rss(url, *, timeout):
+            if url.endswith("/second"):
+                raise OSError("private URL or credential")
+            return SimpleNamespace(entries=[{"title": "SPY y CPI"}])
+
+        with patch.object(news_feed, "_record_source") as record, \
+                patch.object(news_feed, "_parse_rss_feed", side_effect=rss):
+            fetch_news_items()
+            rows = {call.args[0]: call.kwargs for call in record.call_args_list}
+            self.assertEqual(rows["rss:First"]["status"], "ok")
+            self.assertEqual(rows["rss:First"]["items"], 1)
+            self.assertEqual(rows["rss:Second"]["status"], "error")
+            self.assertEqual(rows["rss:Second"]["error_type"], "OSError")
+            self.assertEqual(rows["newsapi"]["status"], "disabled")
+            self.assertNotIn("credential", repr(rows))
+            record.reset_mock()
+            fetch_news_items()
+            record.assert_called_once()
+            self.assertEqual(record.call_args.args[0], "rss:First")
+            self.assertEqual(record.call_args.kwargs["status"], "cached")
+            self.assertTrue(record.call_args.kwargs["cached_at_utc"])
 
     def test_compiled_linkage_preserves_legacy_boundaries_case_and_priority(self):
         def old_contains(text, term):
