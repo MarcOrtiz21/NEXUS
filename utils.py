@@ -124,7 +124,7 @@ def build_snapshot(
     from signal_track_record import evaluate_session_track_record, evaluate_track_record, history_buy_scale
 
     data = fetch_market_data(refresh=export, manual=export and not automatic)
-    news_items = fetch_news_items(budget_seconds=18.0 if export else 8.0) if use_news else []
+    news_items = fetch_news_items(budget_seconds=18.0 if export else 8.0, force_refresh=export) if use_news else []
 
     logic = LogicEngine(data, news_items=news_items if news_items else None)
     status, alerts = logic.evaluate()
