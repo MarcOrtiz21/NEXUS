@@ -10,7 +10,10 @@ import hashlib
 import json
 import math
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict
+from typing import TYPE_CHECKING, Any, Callable, Dict
+
+if TYPE_CHECKING:
+    from research.pair_capture import PairRecorder
 
 
 def now_utc_iso() -> str:
@@ -109,6 +112,7 @@ def build_snapshot(
     *,
     automatic: bool = False,
     history_loader: Callable[[], list[Dict[str, Any]]] | None = None,
+    pair_recorder: PairRecorder | None = None,
 ) -> Dict[str, Any]:
     """
     Construye un snapshot completo de NEXUS.
@@ -138,9 +142,17 @@ def build_snapshot(
     calendar = getattr(logic, "calendar_result", {}) or {}
     # El informe por cierres no recalibra las decisiones ni sus pesos.
     history_rows = history_loader() if history_loader else load_history_jsonl(for_snapshot=True)
-    calibration = evaluate_track_record(forward_days=5, limit=80, rows=history_rows)
+    # La exportación puede reemplazar history_rows: congelar sólo sus sellos de entrada.
+    history_limit = 80
+    pair_cut = None
+    if pair_recorder is not None:
+        try:
+            pair_cut = (datetime.now(timezone.utc), tuple(r.get("captured_at") for r in history_rows[-history_limit:]))
+        except Exception:
+            pass  # El observador registrará el descarte sin interrumpir la decisión.
+    calibration = evaluate_track_record(forward_days=5, limit=history_limit, rows=history_rows)
     history_scale, history_reason = history_buy_scale(calibration)
-    decision = DecisionEngine(
+    engine = DecisionEngine(
         data,
         status,
         alerts,
@@ -148,7 +160,10 @@ def build_snapshot(
         history_scale=history_scale,
         history_reason=history_reason,
         calendar=calendar,
-    ).evaluate()
+    )
+    if pair_recorder is not None:
+        engine.trace_history = True
+    decision = engine.evaluate()
     apply_stance_confidence(decision, data, calendar)
     rotation = RotationEngine(data).evaluate()
     export_paths = (
@@ -158,7 +173,7 @@ def build_snapshot(
         else None
     )
 
-    return {
+    snapshot = {
         "captured_at_utc": now_utc_iso(),
         "status": status,
         "status_value": status.value,
@@ -175,6 +190,12 @@ def build_snapshot(
         "export_paths": export_paths,
         "track_record": evaluate_session_track_record(rows=history_rows),
     }
+    if pair_recorder is not None:
+        try:
+            pair_recorder.observe(engine, decision, calibration, pair_cut)
+        except Exception:
+            pass  # La investigación no cambia el resultado ni la disponibilidad del motor.
+    return snapshot
 
 
 def snapshot_signature(snapshot: Dict[str, Any]) -> str:

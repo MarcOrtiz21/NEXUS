@@ -6,6 +6,9 @@ selección de ganador ni sustitución del motor. No es una recomendación.
 
 ## Uso reproducible
 
+El diagnóstico de parejas exactas es independiente de este panel legado.
+Consulta [el diario optativo](PARES.md) para inspeccionarlo sin red ni activar capturas.
+
 Desde la raíz, con el Python del entorno existente:
 
 ```bash
@@ -148,23 +151,22 @@ Ninguna tabla promueve una variante automáticamente. Próximo experimento:
 conservar en sombra las parejas prospectivas anteriores con reglas congeladas
 y repetir la prueba sobre un tramo nuevo sin tocar los parámetros.
 
-## Campos mínimos para una evaluación futura (propuesta, no activa)
+## Campos mínimos para una evaluación futura (observador separado, apagado)
 
 El lector observa `captured_at`, `actionable`, `market_status`,
 `operational_pause_reason`, `stale_since`, `score`, `macro_action`,
 `operational_action`, `allocation` y la calidad de `Assets.<ETF>` en
 `data_quality` (estado, fecha de observación `as_of` y sello `captured_at`).
 La compactación actual puede quitar los estados OK: que falten **no**
-demuestra que los cinco activos fuesen válidos. La siguiente versión podría
-conservar un manifiesto de cinco elementos con esos tres campos, sin
+demuestra que los cinco activos fuesen válidos. El observador optativo
+conserva un manifiesto de cinco elementos con esos tres campos, sin
 guardar el resto de la instantánea ni modificar la retención actual.
 
 Para el contraste del score se reservan `model_version`, `history_as_of`,
 `score_before_history` y `history_buy_scale` además del resultado final.
 Solo se cuenta una pareja coherente con la transformación y recorte
-documentados. Eso no basta para auditar el origen del factor: también
-habría que conservar versión de la regla, muestra efectiva y aciertos
-por horizonte, identificador estable de señal, y vincular cada etiqueta
-madura a sus sesiones, fuente, publicación y validez. Para medir el
-efecto económico del factor hacen falta **ambos** planes operativos
-calculados en ese instante. No se calculan aquí con datos posteriores.
+documentados. El diario separado conserva también versión de la regla,
+muestra efectiva y aciertos por horizonte, identificador de registro y
+ambos planes operativos. Las etiquetas se consultan por sesiones exactas;
+una auditoría de revisiones necesitaría conservar versiones históricas de
+las publicaciones del proveedor, que esta herramienta no guarda.

@@ -92,6 +92,10 @@ class DecisionResult:
 class DecisionEngine:
     """Genera una decisión final a partir de datos y estado de mercado."""
 
+    # Optativo y transitorio: nunca se copia a DecisionResult ni a su serialización.
+    trace_history: bool = False
+    history_trace: tuple[int, int] | None = None
+
     def __init__(
         self,
         data: Dict[str, Any],
@@ -111,6 +115,8 @@ class DecisionEngine:
         self.calendar = calendar or {}
 
     def evaluate(self) -> DecisionResult:
+        if self.trace_history:
+            self.history_trace = None
         missing = self._missing_required_inputs()
         inputs_used = self._inputs_used()
         staleness = assess_market_staleness(self.data)
@@ -367,8 +373,10 @@ class DecisionEngine:
         score += global_adj
         reasons.extend(global_reasons)
 
-        score = self._apply_vix_regime(score, reasons)
-        score = self._apply_history_calibration(score, reasons)
+        before_history = self._apply_vix_regime(score, reasons)
+        score = self._apply_history_calibration(before_history, reasons)
+        if self.trace_history:
+            self.history_trace = (before_history, score)
 
         return score, reasons
 
