@@ -3,16 +3,19 @@ import SwiftUI
 struct OverviewView: View {
     @EnvironmentObject private var store: NexusStore
     @Environment(\.nexusContentWidth) private var contentWidth
+    @Environment(\.appLanguage) private var language
 
     var body: some View {
         NexusPage {
             if store.snapshot == nil {
                 NexusSkeleton(rows: 4)
             } else {
-                decisionWorkspace
-                ReportOverviewContent()
+                readingHeader
+                sessionPlanCard
+                supportingDiagnostics
             }
         }
+        .foregroundStyle(NexusTheme.text)
     }
 
     private var decision: Decision? { store.snapshot?.decision }
@@ -21,31 +24,46 @@ struct OverviewView: View {
         PresentationPolicy.staleReadingPresentation(for: store.snapshot, isRefreshing: store.loading)
     }
 
-    @ViewBuilder
-    private var decisionWorkspace: some View {
-        let pageWidth = max(0, contentWidth - NexusLayout.pagePadding * 2)
-        let splitWidth = pageWidth - NexusLayout.spacing
-        if let sidebarWidth = PresentationPolicy.overviewSidebarWidth(availableWidth: splitWidth) {
-            let planWidth = splitWidth - sidebarWidth
-            HStack(alignment: .top, spacing: NexusLayout.spacing) {
-                sessionPlanCard
-                    .environment(\.nexusContentWidth, max(0, planWidth - NexusLayout.cardPadding * 2))
-                    .frame(width: planWidth, alignment: .topLeading)
-                VStack(spacing: 10) {
+    private var readingHeader: some View {
+        let age = relativeAge(from: store.snapshot?.capturedAtUtc)
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(L10n.string("Última lectura", language: language))
+                .font(.title2.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Image(systemName: stalePresentation.isActive ? "clock.badge.exclamationmark" : "clock")
+                    .accessibilityHidden(true)
+                Text(freshnessShort)
+                    .fontWeight(.semibold)
+                if freshnessShort != age {
+                    Text("·").accessibilityHidden(true)
+                    Text(age)
+                }
+            }
+            .font(.nexusCaption)
+            .foregroundStyle(stalePresentation.isActive ? NexusTheme.warn : NexusTheme.muted)
+            .accessibilityElement(children: .combine)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var supportingDiagnostics: some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: NexusLayout.spacing) {
+                NexusResponsiveGrid(wideColumns: 3, mediumColumns: 2) {
                     vixCard
                     macroPulseCard
                     calendarCard
                 }
-                .frame(width: sidebarWidth, alignment: .top)
+                ReportOverviewContent()
             }
-        } else {
-            sessionPlanCard.environment(\.nexusContentWidth, max(0, pageWidth - NexusLayout.cardPadding * 2))
-            NexusResponsiveGrid(wideColumns: 3, mediumColumns: 2) {
-                vixCard
-                macroPulseCard
-                calendarCard
-            }
+            .padding(.top, 8)
+        } label: {
+            Text(L10n.string("Diagnóstico de la lectura", language: language))
+                .font(.subheadline.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
         }
+        .nexusCard()
     }
 
     private var sessionPlanCard: some View {
@@ -67,8 +85,10 @@ struct OverviewView: View {
             scoreDrivers: plan?.scoreDrivers ?? [],
             assetScores: decision?.assetScores ?? [:],
             sparklines: store.snapshot?.sparklines ?? [:],
-            showsConditionalAllocation: stalePresentation.showsConditionalAllocation
+            showsConditionalAllocation: stalePresentation.showsConditionalAllocation,
+            prioritizesOverviewPlan: true
         )
+        .environment(\.nexusContentWidth, max(0, contentWidth - 2 * (NexusLayout.pagePadding + NexusLayout.cardPadding)))
         .opacity(stalePresentation.cardOpacity)
     }
 

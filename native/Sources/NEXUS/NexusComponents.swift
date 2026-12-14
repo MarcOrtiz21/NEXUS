@@ -319,6 +319,7 @@ struct NexusSummaryMetricCard: View {
 
 struct NexusStanceCard: View {
     @Environment(\.nexusContentWidth) private var contentWidth
+    @Environment(\.appLanguage) private var language
     let stance: String
     let buy: String
     let verdict: String
@@ -337,10 +338,16 @@ struct NexusStanceCard: View {
     var assetScores: [String: AssetScore] = [:]
     var sparklines: [String: [SparklinePoint]] = [:]
     var showsConditionalAllocation: Bool = true
+    var prioritizesOverviewPlan = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            NexusSectionHeader(title: "Qué hacer ahora", help: help)
+            NexusSectionHeader(
+                title: prioritizesOverviewPlan
+                    ? L10n.string("Lectura y plan de la sesión", language: language)
+                    : "Qué hacer ahora",
+                help: help
+            )
             LazyVGrid(columns: stanceColumns(count: 2 + (confidence == nil ? 0 : 1) + (score == nil ? 0 : 1), minimum: 140), alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("ACCIÓN")
@@ -381,65 +388,105 @@ struct NexusStanceCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if let confidenceNote, !confidenceNote.isEmpty {
-                Text(confidenceNote)
-                    .font(.nexusCaption)
-                    .foregroundStyle(NexusTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !scoreDrivers.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("POR QUÉ ESTE SCORE")
-                        .font(.nexusCaption.weight(.bold))
-                        .foregroundStyle(NexusTheme.muted)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .top, spacing: 8) {
-                            ForEach(scoreDrivers.prefix(5)) { driver in
-                                scoreDriverCard(driver)
-                            }
+            if prioritizesOverviewPlan {
+                verdictText
+                if !legs.isEmpty { planByAsset }
+                guidance
+                if confidenceNote?.isEmpty == false || !scoreDrivers.isEmpty || !context.isEmpty {
+                    DisclosureGroup {
+                        VStack(alignment: .leading, spacing: 12) {
+                            confidenceExplanation
+                            scoreExplanation
+                            readingContext
                         }
-                        LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 160), spacing: 8, alignment: .top)],
-                            alignment: .leading,
-                            spacing: 8
-                        ) {
-                            ForEach(scoreDrivers.prefix(5)) { driver in
-                                scoreDriverCard(driver)
-                            }
-                        }
+                        .padding(.top, 8)
+                    } label: {
+                        Text(L10n.string("Cómo se llegó a esta lectura", language: language))
+                            .font(.nexusCaption.weight(.semibold))
                     }
                 }
-            }
-            if !context.isEmpty {
-                LazyVGrid(columns: stanceColumns(count: context.count, minimum: 150), alignment: .leading, spacing: 12) {
-                    ForEach(context) { item in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text((item.label ?? "").uppercased())
-                                .font(.nexusCaption.weight(.bold))
-                                .foregroundStyle(NexusTheme.muted)
-                            Text(item.value ?? "—")
-                                .font(.nexusCaption.weight(.semibold))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            }
-            if !legs.isEmpty {
-                planByAsset
-            }
-            Text(verdict)
-                .font(.subheadline.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-            NexusResponsiveGrid(wideColumns: changes != nil ? 3 : 2, mediumColumns: 1, spacing: 14) {
-                stanceColumn("QUÉ HACER", "checkmark.circle.fill", NexusTheme.good, doing)
-                stanceColumn("QUÉ EVITAR", "xmark.circle.fill", NexusTheme.bad, avoiding)
-                if let changes, !changes.isEmpty {
-                    stanceColumn("QUÉ CAMBIARÍA", "arrow.triangle.swap", NexusTheme.warn, changes)
-                }
+            } else {
+                confidenceExplanation
+                scoreExplanation
+                readingContext
+                if !legs.isEmpty { planByAsset }
+                verdictText
+                guidance
             }
         }
         .nexusCard()
+    }
+
+    @ViewBuilder
+    private var confidenceExplanation: some View {
+        if let confidenceNote, !confidenceNote.isEmpty {
+            Text(confidenceNote)
+                .font(.nexusCaption)
+                .foregroundStyle(NexusTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var scoreExplanation: some View {
+        if !scoreDrivers.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("POR QUÉ ESTE SCORE")
+                    .font(.nexusCaption.weight(.bold))
+                    .foregroundStyle(NexusTheme.muted)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 8) {
+                        ForEach(scoreDrivers.prefix(5)) { driver in
+                            scoreDriverCard(driver)
+                        }
+                    }
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 160), spacing: 8, alignment: .top)],
+                        alignment: .leading,
+                        spacing: 8
+                    ) {
+                        ForEach(scoreDrivers.prefix(5)) { driver in
+                            scoreDriverCard(driver)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var readingContext: some View {
+        if !context.isEmpty {
+            LazyVGrid(columns: stanceColumns(count: context.count, minimum: 150), alignment: .leading, spacing: 12) {
+                ForEach(context) { item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text((item.label ?? "").uppercased())
+                            .font(.nexusCaption.weight(.bold))
+                            .foregroundStyle(NexusTheme.muted)
+                        Text(item.value ?? "—")
+                            .font(.nexusCaption.weight(.semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private var verdictText: some View {
+        Text(verdict)
+            .font(.subheadline.weight(.semibold))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var guidance: some View {
+        NexusResponsiveGrid(wideColumns: changes != nil ? 3 : 2, mediumColumns: 1, spacing: 14) {
+            stanceColumn("QUÉ HACER", "checkmark.circle.fill", NexusTheme.good, doing)
+            stanceColumn("QUÉ EVITAR", "xmark.circle.fill", NexusTheme.bad, avoiding)
+            if let changes, !changes.isEmpty {
+                stanceColumn("QUÉ CAMBIARÍA", "arrow.triangle.swap", NexusTheme.warn, changes)
+            }
+        }
     }
 
     private func stanceColumns(count: Int, minimum: CGFloat) -> [GridItem] {
