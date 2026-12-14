@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Dict, Any
 from itertools import combinations
 
-from engine_status import SourceAttempt, enter_phase
+from engine_status import SourceAttempt, enter_phase, logger as engine_logger
 from storage_io import save_json
 from config import (
     FRED_API_KEY,
@@ -1163,17 +1163,35 @@ def _run_isolated(code: str, timeout: int) -> int:
     yfinance no respeta timeouts de requests: hay que cortar el proceso.
     subprocess (no multiprocessing) funciona desde el threadpool de FastAPI.
     """
+    root = Path(__file__).resolve().parent
+    command = [sys.executable, "-B", "-c", code]
+    cwd = root
+    if sys.flags.isolated:
+        # EngineProcess arranca el Python *base* con -I y añade el proyecto
+        # y site-packages después de inicializarlo. Un nuevo intérprete no
+        # hereda sys.path. Repetir el aislamiento, sin recurrir a PYTHONPATH
+        # ni interpolar las rutas en el código del hijo.
+        paths = [p for p in sys.path if isinstance(p, str) and os.path.isabs(p)]
+        init = "import os, sys\nos.chdir(sys.argv[1])\nsys.path[:] = sys.argv[2:]\n"
+        command = [sys.executable, "-I", "-B", "-c", init + code, str(root), *paths]
+        cwd = Path(root.anchor)
     proc = subprocess.Popen(
-        [sys.executable, "-c", code],
+        command,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
+        # No esperar con una tubería sin lector: suficientes avisos de Yahoo
+        # bloquearían todo el lote. Nunca registrar texto crudo del proveedor.
+        stderr=subprocess.DEVNULL,
         start_new_session=True,
-        cwd=str(Path(__file__).resolve().parent),
+        cwd=str(cwd),
     )
     try:
         proc.wait(timeout=timeout)
+        if proc.returncode:
+            engine_logger.warning("Proceso de Yahoo fallido; código=%s", proc.returncode)
         return int(proc.returncode or 0)
     except subprocess.TimeoutExpired:
+        engine_logger.warning("Proceso de Yahoo sin respuesta tras %s s", timeout)
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except Exception:
@@ -1200,7 +1218,9 @@ def _yf_download_job(
         period=period,
         interval=interval,
         progress=False,
-        threads=False,
+        # Un lote de 60 descargas en serie agotaba los 25 s con latencias
+        # de apenas 420 ms. Como máximo dos hilos por cada uno de los 3 lotes.
+        threads=2 if len(tickers) > 1 else False,
         auto_adjust=False,
     )
     if frame is None or not isinstance(frame, pd.DataFrame) or frame.empty:
