@@ -19,12 +19,12 @@ En macOS con Xcode, desde el checkout del prototipo:
 ```bash
 base="$(mktemp -d)"
 git archive 2c10789 native | tar -xf - -C "$base"
-scripts/render_overview_preview.sh "$base" /tmp/nexus-resumen before
-scripts/render_overview_preview.sh "$PWD" /tmp/nexus-resumen after
+scripts/render_overview_preview.sh --compare /tmp/nexus-resumen "$base"
 ```
 
 El render usa ContentView real y un modelo sintético, con el proceso del motor
-desactivado. Captura lectura normal con bloqueo de prueba y lectura caducada en
+desactivado. Ambos lados usan el mismo reloj de captura: lectura normal de hace
+tres minutos y lectura caducada con la fecha histórica del fixture. Captura en
 oscuro, más lectura normal con apariencia del sistema clara, a 820 y 1280.
 El producto sigue forzando su tema oscuro; la captura clara es una comprobación
 de contraste del prototipo, no un nuevo modo de producción. No es una sesión

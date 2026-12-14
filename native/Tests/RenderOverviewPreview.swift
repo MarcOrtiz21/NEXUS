@@ -10,11 +10,23 @@ struct Render {
         let fixture = URL(fileURLWithPath: args[1])
         let target = URL(fileURLWithPath: args[2], isDirectory: true)
         let prefix = args[3]
+        let clock = ISO8601DateFormatter()
+        guard args.count == 5, let renderAt = clock.date(from: args[4]) else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "Missing ISO-8601 render clock"])
+        }
+        let currentCapture = clock.string(from: renderAt.addingTimeInterval(-180))
         let payload = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as! [String: Any]
         for (scheme, appearance) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
             for width in [820, 1280] {
                 for stale in [false, true] where scheme == .dark || !stale {
                     var model = payload
+                    if !stale {
+                        model["captured_at_utc"] = currentCapture
+                        if var audit = model["audit"] as? [String: Any] {
+                            audit["captured_at_utc"] = currentCapture
+                            model["audit"] = audit
+                        }
+                    }
                     var decision = model["decision"] as! [String: Any]
                     decision["actionable"] = !stale
                     decision["stale_since"] = "2026-01-08"
