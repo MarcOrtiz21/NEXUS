@@ -12,6 +12,13 @@ Los números de línea son del árbol de trabajo del 2026-11-10 (incluye cambios
 
 ---
 
+## Cierre y seguimiento · 14/12/2026
+
+- **Auditoría original (tandas 1–10):** base integrada `2c10789` ([PR #4](https://github.com/MarcOrtiz21/NEXUS/pull/4)). Pasaron 458 pruebas de Python, tres rondas de 68 verificaciones de estabilidad y comprobaciones nativas. Los puntos parciales, decisiones y pruebas manuales que faltan siguen en [la revisión de pendientes](docs/REMAINING_BACKLOG_REVIEW.md). Un punto documentado no equivale a un punto cerrado.
+- **Datos de mercado y empresas (#1, #2, #5):** el motor nativo perdía la ruta de dependencias en los procesos de Yahoo y conservaba la caché antigua. Reparado en `6792d8e`; `58b09c8` valida fechas de observación y separa tres bajas de empresas y el ETF discontinuado, sin confundir descarga reciente con sesión confirmada. [Detalles y fuentes](docs/ROTATION_LISTINGS.md). En la instalación del Mac se comprobó una descarga real de **295 empresas y 40 series activas**. Antes de abrir EE. UU., la última sesión de SPY y QQQ seguía siendo la del viernes 11. No se relajaron los controles operativos.
+- **Resumen (tanda 11, #29–#35):** [VIX, tipos y calendario al lateral; factores y diagnóstico visibles](docs/OVERVIEW_PROTOTYPE.md), integrados con el arreglo de datos en `43a1008` (463 pruebas de Python, dos rondas de 68 y comprobaciones Swift). `6437a66` quita la atenuación, no el aviso, el bloqueo ni la ocultación de «Si se abre». Cambio visual probado con Swift y renders nativos a 820, 1280 y 1800 pt. Estos cambios de esta mañana están instalados en local; no publicados en GitHub.
+- **Evaluación del modelo:** el informe reproducible está en `research/README.md` de `homero/evaluacion-modelos` (`5c6d3b2`); el registro comparativo, en `research/PARES.md` de `homero/procedencia-modelos` (`7dfa1b6`). Son ramas de trabajo: el registro no está integrado, instalado ni activado, y no se cambiaron los pesos o reglas del modelo.
+
 ## Reglas para cualquier agente
 
 1. **Paso 0 resuelto para la tanda 1.** El usuario guardó el trabajo anterior en `6459a54`; al iniciar la tanda, este backlog era el único archivo sin seguimiento. Antes de cada nueva tanda, comprobar Git y no mezclar cambios ajenos.
@@ -394,17 +401,17 @@ Orden recomendado: paso 0 → 12 y 11 (red de seguridad) → 1 a 10 → rendimie
 
 **Hecho cuando.** Test de la función de prioridad; capturas a 820, 1280 y 1800 pt con un solo aviso.
 
-**Verificado (#29).** Pruebas de prioridad y deduplicación en `PresentationChecks.swift`. En vistas nativas renderizadas fuera de pantalla con fixture (820/1280/1800 pt), con los cuatro motivos presentes, se ve un solo aviso y «Detalle (+3)». Se conserva la atenuación del plan; no son capturas de la app instalada.
+**Verificado (#29).** Pruebas de prioridad y deduplicación en `PresentationChecks.swift`. En vistas nativas renderizadas fuera de pantalla con fixture (820/1280/1800 pt), con los cuatro motivos presentes, se ve un solo aviso y «Detalle (+3)». En esa versión se conservaba la atenuación del plan; el 14/12 se retiró sin tocar el aviso. No son capturas de la app instalada.
 
 ### [x] 30. Los datos caducados se ven igual que los frescos · captura
 
 **Qué pasa.** Con 16 días de antigüedad, la acción, el score y el reparto se muestran con el mismo peso; solo hay un «Caducado» pequeño más abajo.
 
-**Cómo hacerlo.** Cuando `decision.actionable` sea falso (punto 6): atenuar la tarjeta principal y el plan, franja «Datos del 20 oct · actualizando…» encima, ocultar el reparto «si se abre», y mantener visible el progreso de la actualización (punto 34).
+**Diseño actual.** Cuando `decision.actionable` sea falso (punto 6): mantener el plan legible y mostrar una franja «Datos del 20 oct · actualizando…» encima, ocultar el reparto «si se abre», y mantener visible el progreso de la actualización (punto 34).
 
 **Hecho cuando.** Captura con fixture de datos viejos; comprobación en `PresentationChecks.swift` de que el estado activa el modo.
 
-**Verificado en 3B.** `PresentationPolicy.staleReadingPresentation(for:isRefreshing:)` usa únicamente `decision.actionable == false`: en Resumen atenúa la tarjeta y el plan, oculta «SI SE ABRE», conserva el aviso de calendario si está activo y muestra el motivo del motor cuando no hay fecha («Vigencia de mercado sin confirmar»). Verificado con fixtures en `NativeSnapshotContractChecks.swift` y `PresentationChecks.swift`. No se ha hecho inspección visual en la app instalada.
+**Verificado en 3B y actualizado el 14/12.** El modo visual sigue usando únicamente `decision.actionable == false`: oculta «SI SE ABRE», mantiene los avisos según su prioridad y muestra el motivo del motor cuando no hay fecha («Vigencia de mercado sin confirmar»). El cambio `6437a66` retiró la atenuación de la tarjeta y se verificó con `PresentationChecks.swift` y renders nativos. Se probó también una captura descargada hace tres minutos cuya sesión seguía sin confirmar.
 
 ### [x] 31. Códigos internos y textos técnicos a la vista · `CÓDIGO`
 

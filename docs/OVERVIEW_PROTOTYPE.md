@@ -6,10 +6,11 @@ quedan a la vista sin desplegables. En una ventana amplia, VIX, tipos e
 inflación y calendario vuelven al lateral; a 820 pt pasan debajo del plan.
 El plan mide el ancho de su propia columna, no el total de la ventana.
 
-Se conserva el aviso prioritario y su detalle. La lectura caducada mantiene
-el mismo modo visual y no muestra «Si se abre». No se deduce vigencia a partir
-del diseño; tampoco cambian las reglas, el contrato, la navegación ni los
-botones. El modo predeterminado de la tarjeta compartida con Inspector/Oro
+Se conserva el aviso prioritario y su detalle. Desde `6437a66`, la tarjeta
+mantiene el contraste normal incluso si la lectura está caducada o no se ha
+confirmado la sesión. En esos casos se mantiene el aviso ámbar y no se muestra
+«Si se abre». La hora de descarga no confirma la sesión, y no cambiaron las
+reglas operativas, el contrato, la navegación ni los botones. El modo predeterminado de la tarjeta compartida con Inspector/Oro
 conserva su orden anterior.
 
 ## Capturas reproducibles
