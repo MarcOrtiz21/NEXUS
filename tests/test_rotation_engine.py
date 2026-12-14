@@ -106,8 +106,8 @@ class RotationEngineTests(unittest.TestCase):
         result = RotationEngine(data).evaluate()
 
         for theme in result.themes:
-            # FIVG perdió JNPR; no se inventa una sustitución para rellenar la tabla.
-            expected = 14 if theme.ticker == "FIVG" else 15
+            # No inventar sustituciones tras una baja en el cesto.
+            expected = 14 if theme.ticker in {"FIVG", "CIBR", "GRID", "XLU", "SRVR"} else 15
             self.assertEqual(len(theme.companies), expected)
             self.assertEqual(len({company["ticker"] for company in theme.companies}), expected)
         self.assertTrue(all(company["action"] == "SIN DATOS" for company in result.themes[0].companies))

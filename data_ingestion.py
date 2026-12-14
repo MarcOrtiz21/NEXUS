@@ -55,15 +55,17 @@ from gold_demand import fetch_official_gold_demand
 from gld_holdings import GLD_SOURCE, fetch_gld_holdings, holdings_data_fields, summarize_gld_holdings
 from gold_revisions import fetch_gold_revision_diagnostics
 from market_calendar import (
+    DEFAULT_US_EQUITY_CALENDAR,
     US_EQUITY_CORE_KEYS,
     USEquityCalendar,
     evaluate_ttl_series_freshness,
     evaluate_us_equity_freshness,
     parse_observation_date,
     parse_utc_timestamp,
+    to_eastern,
     to_utc,
 )
-from rotation_catalog import QUOTE_LISTINGS, ROTATION_COMPANY_TICKERS, provider_symbol, quote_listing
+from rotation_catalog import QUOTE_LISTINGS, ROTATION_COMPANY_TICKERS, WITHDRAWN_PROXIES, provider_symbol, quote_listing
 
 logging.basicConfig(
     level=logging.INFO,
@@ -80,7 +82,7 @@ DECISION_ASSETS = ["SPY", "QQQ", "TLT", "GLD", "UUP"]
 
 # Proxies usados para detectar rotación sectorial/temática.
 ROTATION_ASSETS = [
-    "XLK", "SMH", "SOXX", "IGV", "AIQ", "FIVG", "SRVR", "GRID", "VRT",
+    "XLK", "SMH", "SOXX", "IGV", "AIQ", "SRVR", "GRID", "VRT",
     "SKYY", "CIBR", "XLV", "XBI", "PJP", "KIE", "KBE", "XLI", "ITA",
     "XLY", "XLU", "XLB", "XLE",
     "EWJ", "FXI", "AAXJ", "EWY", "EWP",
@@ -551,7 +553,7 @@ def _current_rotation_cache(payload: Dict[str, Any]) -> Dict[str, Any]:
     Una cotización previa al cambio de mercado no se puede presentar en la
     moneda nueva. Las cachés antiguas siguen sirviendo para los demás valores.
     """
-    if not any(key in payload for key in ("RotationCompanies", "PriceSparklines", "failed_tickers")):
+    if not any(key in payload for key in ("RotationAssets", "RotationCompanies", "PriceSparklines", "failed_tickers")):
         return payload
     active = set(ROTATION_COMPANY_TICKERS.values())
     companies = payload.get("RotationCompanies")
@@ -565,13 +567,22 @@ def _current_rotation_cache(payload: Dict[str, Any]) -> Dict[str, Any]:
             and (companies.get(ticker, {}).get("instrument") or instruments.get(ticker)) == provider_symbol(ticker))
     }
     clean = dict(payload)
+    if isinstance(payload.get("RotationAssets"), dict):
+        clean["RotationAssets"] = {
+            k: v for k, v in payload["RotationAssets"].items() if k not in WITHDRAWN_PROXIES
+        }
+    withdrawn_keys = {f"RotationAssets.{ticker}" for ticker in WITHDRAWN_PROXIES}
+    for key in ("Series_AsOf", "Series_CapturedAt", "Series_ObservedAt"):
+        if isinstance(payload.get(key), dict):
+            clean[key] = {k: v for k, v in payload[key].items() if k not in withdrawn_keys}
     for key in ("RotationCompanies", "RotationCompanies_AsOf", "RotationCompanies_CapturedAt", "failed_tickers", "_rotation_instruments"):
         if isinstance(payload.get(key), dict):
             clean[key] = {ticker: entry for ticker, entry in payload[key].items() if ticker in current}
     if isinstance(payload.get("DataQuality"), dict):
         clean["DataQuality"] = {
             key: value for key, value in payload["DataQuality"].items()
-            if not key.startswith("RotationCompanies.") or key.split(".", 1)[1] in current
+            if key not in withdrawn_keys
+            and (not key.startswith("RotationCompanies.") or key.split(".", 1)[1] in current)
         }
     if isinstance(payload.get("PriceSparklines"), dict):
         other = _sparkline_universe()
@@ -1038,6 +1049,26 @@ def _is_ticker_in_cooldown(
         return False
     elapsed = (to_utc(now) - last_dt).total_seconds()
     return 0.0 <= elapsed < ROTATION_FAILURE_COOLDOWN_SECONDS
+
+
+def _company_observation_current(
+    ticker: str, as_of: Any, *, now: datetime, calendar: USEquityCalendar | None,
+) -> bool:
+    """Una descarga de hoy no convierte en vigente una cotización histórica."""
+    observed = parse_observation_date(as_of)
+    if observed is None:
+        return False
+    if "." in provider_symbol(ticker):
+        # Plazas no estadounidenses: no aplicar NYSE a Tokio o Madrid.
+        # Tolerar festivos locales, pero no semanas sin una nueva observación.
+        return 0 <= (to_utc(now).date() - observed).days <= 7
+    cal = calendar or DEFAULT_US_EQUITY_CALENDAR
+    if not cal.covers(to_eastern(now).date()):
+        return False
+    try:
+        return observed == cal.expected_session_date(now)
+    except RuntimeError:
+        return False
 
 
 def _apply_rotation_cache(
@@ -2834,6 +2865,8 @@ def fetch_market_data(
         company_download_tickers = []
 
     company_attempt = SourceAttempt("companies")
+    company_received_at = now_utc
+    company_captured_at = captured_at
     succeeded_tickers: list[str] = []
     if company_download_tickers:
         logging.info(
@@ -2841,12 +2874,23 @@ def fetch_market_data(
             len(company_download_tickers),
         )
         company_df = _yf_download_batches(company_download_tickers)
+        company_received_at = to_utc(now)
+        company_captured_at = company_received_at.isoformat(timespec="seconds")
         company_close = _extract_close_frame(company_df, company_download_tickers)
         if company_close is not None and not company_close.empty:
             fresh_company_metrics = {
                 ticker: _calculate_asset_metrics(company_close, ticker)
                 for ticker in company_download_tickers
             }
+            # No reemplazar un precio más reciente por una respuesta histórica
+            # ni heredar la fecha de otra cotización si falta el índice.
+            for ticker, metrics in fresh_company_metrics.items():
+                if metrics.get("price") is None:
+                    continue
+                as_of = _series_last_date(company_close, ticker)
+                prior = data["RotationCompanies_AsOf"].get(ticker)
+                if not as_of or as_of > company_received_at.date().isoformat() or (prior and as_of < prior):
+                    metrics["price"] = None
             succeeded_tickers = [
                 ticker for ticker, metrics in fresh_company_metrics.items()
                 if metrics.get("price") is not None
@@ -2863,7 +2907,7 @@ def fetch_market_data(
                     metrics = fresh_company_metrics[ticker]
                     if metrics.get("price") is not None:
                         data["RotationCompanies"][ticker] = metrics
-                        data["RotationCompanies_CapturedAt"][ticker] = captured_at
+                        data["RotationCompanies_CapturedAt"][ticker] = company_captured_at
                         ticker_as_of = _series_last_date(company_close, ticker)
                         if ticker_as_of:
                             data["RotationCompanies_AsOf"][ticker] = ticker_as_of
@@ -2873,7 +2917,7 @@ def fetch_market_data(
                             f"RotationCompanies.{ticker}",
                             f"yfinance:{ticker}",
                             "OK",
-                            captured_at=captured_at,
+                            captured_at=company_captured_at,
                             as_of=ticker_as_of,
                         )
                     else:
@@ -2887,7 +2931,7 @@ def fetch_market_data(
                             )
                             failed_tickers[ticker] = {
                                 "count": prev_count + 1,
-                                "last_attempt": captured_at,
+                                "last_attempt": company_captured_at,
                             }
                         prev_price = (data["RotationCompanies"].get(ticker) or {}).get("price")
                         if prev_price is not None:
@@ -3366,6 +3410,8 @@ def fetch_market_data(
     enter_phase("cache")
     data = _apply_cache_fallback(data, cache)
     _tag_rotation_listings(data)
+    for ticker, detail in WITHDRAWN_PROXIES.items():
+        _mark_quality(data, f"RotationAssets.{ticker}", "catalog", "DISCONTINUED", detail)
     for key in [
         "VIX", "US10Y", "US2Y", "Yield_Curve_Spread", "Correlation_Proxy",
         "PE_Trailing", "PE_Forward", "PE_Forward_Percentile",
@@ -3416,16 +3462,21 @@ def fetch_market_data(
         if (company_metrics.get(ticker) or {}).get("price") is None:
             continue
         ticker_stamp = (data.get("RotationCompanies_CapturedAt") or {}).get(ticker)
-        ticker_age = _timestamp_age_seconds(ticker_stamp, now_utc)
+        ticker_age = _timestamp_age_seconds(ticker_stamp, company_received_at)
         if ticker_age is None and rotation_cache:
             raw_age = rotation_cache.get("_cache_age_seconds")
             ticker_age = float(raw_age) if isinstance(raw_age, (int, float)) else None
         if ticker_age is not None:
             company_ages.append(ticker_age)
-        if ticker_age is not None and ticker_age <= ROTATION_MARKET_CACHE_TTL_SECONDS:
+        observed = data["RotationCompanies_AsOf"].get(ticker)
+        if (ticker_age is not None and ticker_age <= ROTATION_MARKET_CACHE_TTL_SECONDS
+                and _company_observation_current(ticker, observed, now=company_received_at, calendar=calendar)):
             company_fresh += 1
         else:
             company_stale += 1
+            quality = _quality_record(data, f"RotationCompanies.{ticker}")
+            if quality.get("status") == "OK":
+                quality.update(status="STALE", detail="último precio: sesión no vigente o sin fecha")
 
     company_available = company_fresh + company_stale
     company_missing = company_total - company_available
@@ -3502,7 +3553,7 @@ def fetch_market_data(
     # si falla su escritura o lectura conservamos las series en ambas copias.
     confirmed_rotation = rotation_cache if have_rotation else None
     if rotation_cache_updated:
-        confirmed_rotation = _save_rotation_preview(data, captured_at=captured_at, now=now_utc)
+        confirmed_rotation = _save_rotation_preview(data, captured_at=company_captured_at, now=company_received_at)
 
     core_sane = "VIX" not in sanity_rejected and "SPY" not in sanity_rejected
     if market_live and data.get("VIX") is not None and data.get("US10Y") is not None and core_sane:

@@ -19,7 +19,7 @@ from config import (
 )
 from utils import trend_label, weighted_signed
 from rotation_catalog import (
-    ROTATION_COMPANY_TICKERS, ROTATION_THEME_COMPANIES, WITHDRAWN_COMPANIES, quote_listing,
+    ROTATION_COMPANY_TICKERS, ROTATION_THEME_COMPANIES, WITHDRAWN_COMPANIES, WITHDRAWN_PROXIES, quote_listing,
 )
 
 
@@ -56,7 +56,7 @@ ROTATION_THEMES = [
     },
     {
         "ticker": "FIVG", "group": "Tecnología", "theme": "Redes",
-        "represents": "5G, conectividad y transporte de datos",
+        "represents": WITHDRAWN_PROXIES["FIVG"],
         "names": ["Apple", "Cisco", "Qualcomm", "Broadcom", "Ericsson"],
         "news_topics": ["IA/tecnología"],
     },
@@ -267,7 +267,7 @@ class RotationEngine:
 
     def _evaluate_theme(self, config: Dict[str, Any]) -> RotationTheme:
         ticker = config["ticker"]
-        etf = self.rotation_assets.get(ticker, {})
+        etf = {} if ticker in WITHDRAWN_PROXIES else self.rotation_assets.get(ticker, {})
         mom_1m = etf.get("momentum_1m")
         mom_3m = etf.get("momentum_3m")
         spy_1m = self.spy_metrics.get("momentum_1m")

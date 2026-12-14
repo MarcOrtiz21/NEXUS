@@ -28,7 +28,7 @@ otros 289 símbolos ni garantiza la disponibilidad de todos los intervalos.
   convierte los importes a USD ni ajusta ratios de ADR, y no se concatenan
   precios de dos cotizaciones. Las comparaciones porcentuales son en la
   moneda de cada activo, sin conversión por tipo de cambio.
-- Solo **JNPR** se retira del denominador (299 → 298). FIVG queda en 14
+- En la primera revisión de 4B solo se retiró **JNPR** (299 → 298). Redes quedó en 14
   empresas sin inventar una sustitución. Un fallo temporal, un precio
   pendiente o un enfriamiento no reducen el total del catálogo.
 - Al leer las cachés se descartan ID no activos (incluidos HAFG, LPL y
@@ -42,3 +42,28 @@ otros 289 símbolos ni garantiza la disponibilidad de todos los intervalos.
   símbolos y alternativas de la tabla y contrastar el último día no nulo
   de `Close` con los calendarios de cada plaza. Una respuesta vacía no
   constituye por sí misma evidencia de una baja.
+
+## Revisión del 14/12/2026 · catálogo completo
+
+El refresco nativo aislado devolvió precios para 298 símbolos, pero tres eran
+históricos. Se retiran del universo activo (298 → 295) y se identifican en
+Rotación; no se sustituyen por sus adquirentes. La última observación de
+Yahoo **no** tiene por qué coincidir con la última negociación efectiva.
+
+| Símbolo | Última observación devuelta | Confirmación |
+| --- | --- | --- |
+| AES | 04/12/2026 | [AES: cierre y exclusión en el 8-K](https://www.sec.gov/Archives/edgar/data/874761/000114036126046491/ef20086799_8k.htm). |
+| DBRG | 29/09/2026 | [DigitalBridge: suspensión y fusión](https://www.sec.gov/Archives/edgar/data/1679688/000110465926112148/tm2626145d9_8k.htm). |
+| CYBR | 11/02/2026 | [Palo Alto Networks confirma la adquisición de CyberArk](https://investors.paloaltonetworks.com/news-releases/news-release-details/palo-alto-networks-completes-acquisition-cyberark-secure--ai-era). |
+
+Redes conserva las 14 empresas, sin precio del ETF. [FIVG pasó a
+SIXG](https://www.sec.gov/Archives/edgar/data/1540305/000089418924004057/ck0001540305-20231231.htm)
+y [el fondo pasó a UFOX con otra estrategia](https://www.defianceetfs.com/ufox/).
+No se enlazan sus series ni se reutiliza el antiguo precio de FIVG.
+
+La vigencia de cada empresa exige tanto una captura reciente como una fecha
+de observación válida. Para EE. UU. se contrasta con la sesión esperada; para
+las cotizaciones con sufijo de otra plaza se rechazan fechas futuras o de
+más de siete días. Es un límite de antigüedad, no una certificación de la
+última sesión de cada país. El estado de mercado y los permisos operativos
+siguen sujetos a sus controles independientes.

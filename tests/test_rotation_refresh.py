@@ -274,6 +274,44 @@ class RotationCacheUnfreezeTests(unittest.TestCase):
         self.assertEqual(data_t2["Freshness"]["companies"]["stale"], 1)
         self.assertEqual(data_t2["Freshness"]["companies"]["missing"], 1)
 
+    def test_downloaded_history_is_not_a_current_quote_even_on_cache_reload(self):
+        now = _et(2026, 12, 14, 4)
+        catalog = {"Apple": "AAPL", "Microsoft": "MSFT", "Samsung": "005930.KS"}
+        def download(*_args, **_kwargs):
+            return pd.concat([
+                _ohlc_frame({"AAPL": 123.0}, end_date="2026-12-11"),
+                _ohlc_frame({"MSFT": 100.0}, end_date="2026-12-04"),
+                _ohlc_frame({"005930.KS": 110.0}, end_date="2026-12-14"),
+            ], axis=1).sort_index()
+
+        live, saved = self._run_fetch(now=now, rotation_cache=None, catalog=catalog,
+                                      yf_download_side_effect=download)
+        cached, _ = self._run_fetch(now=now + timedelta(minutes=2), refresh=False, catalog=catalog,
+                                     rotation_cache={**saved[0], "_cache_age_seconds": 120})
+        for result in (live, cached):
+            layer = result["Freshness"]["companies"]
+            self.assertEqual((layer["fresh"], layer["stale"], layer["missing"]), (2, 1, 0))
+            self.assertEqual(result["DataQuality"]["RotationCompanies.MSFT"]["status"], "STALE")
+            self.assertEqual(result["RotationCompanies_AsOf"]["MSFT"], "2026-12-04")
+            self.assertEqual(result["RotationCompanies"]["MSFT"]["price"], 100)
+
+    def test_older_response_does_not_replace_a_newer_quote(self):
+        now = _et(2026, 12, 14, 4)
+        catalog = {"Apple": "AAPL"}
+        cache = {
+            "schema_version": CACHE_SCHEMA_VERSION, "captured_at": _et(2026, 12, 11, 17).isoformat(),
+            "_cache_age_seconds": 230000, "RotationCompanies": {"AAPL": {"price": 123.0}},
+            "RotationCompanies_AsOf": {"AAPL": "2026-12-11"},
+        }
+        result, saved = self._run_fetch(
+            now=now, catalog=catalog, rotation_cache=cache,
+            yf_download_side_effect=lambda *_a, **_kw: _ohlc_frame({"AAPL": 70.0}, end_date="2026-12-04"),
+        )
+        self.assertEqual(saved, [])
+        self.assertEqual(result["RotationCompanies"]["AAPL"]["price"], 123.0)
+        self.assertEqual(result["RotationCompanies_AsOf"]["AAPL"], "2026-12-11")
+        self.assertEqual(result["Freshness"]["companies"]["stale"], 1)
+
     def test_partial_refresh_across_listing_change_excludes_old_price_and_orphans(self):
         import json
         import tempfile
