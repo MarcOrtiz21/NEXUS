@@ -4,6 +4,37 @@
 las comparaciones. Investigación independiente de la app. Sin optimización,
 selección de ganador ni sustitución del motor. No es una recomendación.
 
+## Uso reproducible
+
+Desde la raíz, con el Python del entorno existente:
+
+```bash
+python -m research.evaluate_models --datos ./data
+python -m research.evaluate_models --datos ./data --corte 2026-12-14T00:17:00Z --ampliar-yahoo --json
+python -m unittest -q tests.test_research_models
+```
+
+La primera orden es local y emite Markdown. La segunda ejemplifica un corte
+con zona y métricas JSON completas, incluidos recuentos, purgas, pérdidas,
+calibración y sensibilidad a costes. Sustituye `./data` por la ruta del
+directorio de datos si se ejecuta en otro árbol. El corte determina las
+señales y cierres admisibles, **no** el momento de descarga de la copia
+histórica. Una revisión del proveedor o un cambio de la caché puede cambiar
+el resultado. Por defecto no se descarga nada; si se solicita ampliación
+se consulta el mismo universo fijo de cinco ETF durante dos años, sin enviar
+datos del historial y con almacenamiento transitorio aparte. Si falla la
+validación de un ETF, solo se utiliza su tramo local. Comprueba en «fuentes»
+los solapes, el último cierre y el estado de cada ampliación.
+
+No ejecutar el panel ni el motor para este contraste. No se leen posiciones,
+operaciones, preferencias ni ficheros de claves. El programa no crea
+informes en disco. Si rediriges la salida, consérvala fuera del repositorio
+y de carpetas compartidas. Las pruebas utilizan exclusivamente casos ficticios.
+
+Referencias: [horario y festivos NYSE](https://www.nyse.com/trade/hours-calendars),
+[histórico de SPY y diferencia entre Close y Adj Close](https://finance.yahoo.com/quote/SPY/history/),
+[opciones de descarga de yfinance](https://ranaroussi.github.io/yfinance/reference/api/yfinance.download.html).
+
 ## Qué se puede medir
 
 1. **Predicción.** Objetivo binario: ¿subió el cierre de SPY desde la entrada
@@ -67,7 +98,7 @@ de 50 cierres consecutivos previos y el mismo conjunto de evaluación.
   predictores anteriores. Sin búsqueda de parámetros.
 - Cuando hay historia del motor suficiente, añadir una calibración logística
   univariante del score ajustada solo en su propio pasado, con al menos
-  30 ventanas no solapadas y ambas clases. No inferir una probabilidad de
+  30 ventanas no solapadas, versión identificada común y ambas clases. No inferir una probabilidad de
   un score escaso. No mezclar versiones para declararlas validadas.
 
 Reservar los últimos 63 orígenes cronológicos maduros cuando haya al menos
@@ -104,7 +135,8 @@ compras y ventas sin efectivo, incluida la entrada, sin liquidación ficticia
 final. Resolver el patrimonio neto de gastos antes de repartirlo. Medir
 retorno neto, máxima caída sobre cierres desde el capital inicial, rotación
 bruta y número de cambios. Mostrar diferencias de rendimiento logarítmico
-medio diario emparejadas frente a la banda actual, bloques de 5 sesiones,
+medio diario emparejadas frente a la banda actual, con el gasto de entrada
+en el primer intervalo y bloques de 5 sesiones,
 solo con al menos 12 bloques completos. No confundir sesiones con decisiones
 independientes. No se modelan ejecución garantizada, impuestos ni intereses.
 
@@ -115,3 +147,24 @@ verificables o de una reserva propia impiden atribuir una mejora al motor.
 Ninguna tabla promueve una variante automáticamente. Próximo experimento:
 conservar en sombra las parejas prospectivas anteriores con reglas congeladas
 y repetir la prueba sobre un tramo nuevo sin tocar los parámetros.
+
+## Campos mínimos para una evaluación futura (propuesta, no activa)
+
+El lector observa `captured_at`, `actionable`, `market_status`,
+`operational_pause_reason`, `stale_since`, `score`, `macro_action`,
+`operational_action`, `allocation` y la calidad de `Assets.<ETF>` en
+`data_quality` (estado, fecha de observación `as_of` y sello `captured_at`).
+La compactación actual puede quitar los estados OK: que falten **no**
+demuestra que los cinco activos fuesen válidos. La siguiente versión podría
+conservar un manifiesto de cinco elementos con esos tres campos, sin
+guardar el resto de la instantánea ni modificar la retención actual.
+
+Para el contraste del score se reservan `model_version`, `history_as_of`,
+`score_before_history` y `history_buy_scale` además del resultado final.
+Solo se cuenta una pareja coherente con la transformación y recorte
+documentados. Eso no basta para auditar el origen del factor: también
+habría que conservar versión de la regla, muestra efectiva y aciertos
+por horizonte, identificador estable de señal, y vincular cada etiqueta
+madura a sus sesiones, fuente, publicación y validez. Para medir el
+efecto económico del factor hacen falta **ambos** planes operativos
+calculados en ese instante. No se calculan aquí con datos posteriores.
