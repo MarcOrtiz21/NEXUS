@@ -11,8 +11,8 @@ struct OverviewView: View {
                 NexusSkeleton(rows: 4)
             } else {
                 readingHeader
-                sessionPlanCard
-                supportingDiagnostics
+                decisionWorkspace
+                ReportOverviewContent()
             }
         }
         .foregroundStyle(NexusTheme.text)
@@ -47,23 +47,31 @@ struct OverviewView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var supportingDiagnostics: some View {
-        DisclosureGroup {
-            VStack(alignment: .leading, spacing: NexusLayout.spacing) {
-                NexusResponsiveGrid(wideColumns: 3, mediumColumns: 2) {
+    @ViewBuilder
+    private var decisionWorkspace: some View {
+        let pageWidth = max(0, contentWidth - NexusLayout.pagePadding * 2)
+        let splitWidth = pageWidth - NexusLayout.spacing
+        if let sidebarWidth = PresentationPolicy.overviewSidebarWidth(availableWidth: splitWidth) {
+            let planWidth = splitWidth - sidebarWidth
+            HStack(alignment: .top, spacing: NexusLayout.spacing) {
+                sessionPlanCard
+                    .environment(\.nexusContentWidth, max(0, planWidth - NexusLayout.cardPadding * 2))
+                    .frame(width: planWidth, alignment: .topLeading)
+                VStack(spacing: 10) {
                     vixCard
                     macroPulseCard
                     calendarCard
                 }
-                ReportOverviewContent()
+                .frame(width: sidebarWidth, alignment: .top)
             }
-            .padding(.top, 8)
-        } label: {
-            Text(L10n.string("Diagnóstico de la lectura", language: language))
-                .font(.subheadline.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
+        } else {
+            sessionPlanCard.environment(\.nexusContentWidth, max(0, pageWidth - NexusLayout.cardPadding * 2))
+            NexusResponsiveGrid(wideColumns: 3, mediumColumns: 2) {
+                vixCard
+                macroPulseCard
+                calendarCard
+            }
         }
-        .nexusCard()
     }
 
     private var sessionPlanCard: some View {
@@ -88,7 +96,6 @@ struct OverviewView: View {
             showsConditionalAllocation: stalePresentation.showsConditionalAllocation,
             prioritizesOverviewPlan: true
         )
-        .environment(\.nexusContentWidth, max(0, contentWidth - 2 * (NexusLayout.pagePadding + NexusLayout.cardPadding)))
         .opacity(stalePresentation.cardOpacity)
     }
 

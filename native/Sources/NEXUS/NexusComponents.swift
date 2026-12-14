@@ -392,19 +392,9 @@ struct NexusStanceCard: View {
                 verdictText
                 if !legs.isEmpty { planByAsset }
                 guidance
-                if confidenceNote?.isEmpty == false || !scoreDrivers.isEmpty || !context.isEmpty {
-                    DisclosureGroup {
-                        VStack(alignment: .leading, spacing: 12) {
-                            confidenceExplanation
-                            scoreExplanation
-                            readingContext
-                        }
-                        .padding(.top, 8)
-                    } label: {
-                        Text(L10n.string("Cómo se llegó a esta lectura", language: language))
-                            .font(.nexusCaption.weight(.semibold))
-                    }
-                }
+                confidenceExplanation
+                scoreExplanation
+                readingContext
             } else {
                 confidenceExplanation
                 scoreExplanation

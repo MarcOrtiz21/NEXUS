@@ -17,7 +17,7 @@ struct Render {
         let currentCapture = clock.string(from: renderAt.addingTimeInterval(-180))
         let payload = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as! [String: Any]
         for (scheme, appearance) in [(ColorScheme.dark, NSAppearance.Name.darkAqua), (.light, .aqua)] {
-            for width in [820, 1280] {
+            for width in [820, 1280, 1800] {
                 for stale in [false, true] where scheme == .dark || !stale {
                     var model = payload
                     if !stale {
