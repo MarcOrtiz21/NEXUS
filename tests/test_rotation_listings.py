@@ -76,13 +76,14 @@ class RotationListingTests(unittest.TestCase):
 
     def test_active_catalog_does_not_remove_temporarily_unavailable_companies(self):
         active = set(ROTATION_COMPANY_TICKERS.values())
-        self.assertEqual(len(active), 298)
-        self.assertNotIn("JNPR", active)
+        self.assertEqual(len(active), 295)
+        withdrawn = {"JNPR", "AES", "CYBR", "DBRG"}
+        self.assertFalse(withdrawn & active)
         self.assertTrue(set(ALIASES) <= active)
         result = RotationEngine({"RotationCompanies": {"JNPR": {"price": 222}, "TEF": {"price": 8}}}).evaluate().to_dict()
-        self.assertIn("JNPR", result["withdrawn_companies"])
+        self.assertEqual(set(result["withdrawn_companies"]), withdrawn)
         companies = {item["ticker"]: item for theme in result["themes"] for item in theme["companies"]}
-        self.assertNotIn("JNPR", companies)
+        self.assertFalse(withdrawn & companies.keys())
         for ticker, (instrument, market, currency) in ALIASES.items():
             company = companies[ticker]
             self.assertEqual((company["instrument"], company["market"], company["currency"]), (instrument, market, currency))
@@ -91,7 +92,7 @@ class RotationListingTests(unittest.TestCase):
         self.assertEqual(companies["CAJ"]["action"], "SIN DATOS")
 
     def test_market_and_rotation_reads_remove_orphans_and_old_listing_without_touching_source(self):
-        ids = ["AAPL", "JNPR", "HAFG", "LPL", "SSNLF", "OLD-ID", "CAJ"]
+        ids = ["AAPL", "AES", "CYBR", "DBRG", "JNPR", "HAFG", "LPL", "SSNLF", "OLD-ID", "CAJ"]
         sample = {
             "schema_version": ingestion.CACHE_SCHEMA_VERSION,
             "RotationCompanies": {ticker: {"price": 10} for ticker in ids},
@@ -119,6 +120,25 @@ class RotationListingTests(unittest.TestCase):
             else:
                 ingestion._apply_cache_fallback(data, sample)
             self.assertEqual(set(data["RotationCompanies"]), {"AAPL"})
+
+    def test_withdrawn_proxy_never_reuses_old_prices_or_a_different_strategy(self):
+        stale = {
+            "RotationAssets": {"FIVG": {"price": 28, "momentum_1m": 10}, "XLK": {"price": 30}},
+            "Series_AsOf": {"RotationAssets.FIVG": "2026-07-17"},
+            "PriceSparklines": {"FIVG": [{"value": 28}], "XLK": [{"value": 30}]},
+        }
+        cleaned = ingestion._current_rotation_cache(stale)
+        self.assertEqual(set(cleaned["RotationAssets"]), {"XLK"})
+        self.assertEqual(set(cleaned["PriceSparklines"]), {"XLK"})
+        self.assertEqual(cleaned["Series_AsOf"], {})
+        theme = next(t for t in RotationEngine(stale).evaluate().themes if t.ticker == "FIVG")
+        self.assertIsNone(theme.price)
+        self.assertEqual(theme.signal, "Sin datos")
+        self.assertTrue(theme.companies)
+        self.assertIn("sin ETF comparable", theme.represents)
+        for ticker in ("FIVG", "AES", "CYBR", "DBRG"):
+            with self.assertRaises(ValueError):
+                normalize_chart_ticker(ticker)
 
     def test_new_listing_cache_round_trip_and_old_chart_price_rejected(self):
         service = ChartSeriesService(cache_dir=self.root)
@@ -152,9 +172,10 @@ class RotationListingTests(unittest.TestCase):
         data = ingestion.fetch_market_data(refresh=True, now=datetime(2026, 3, 17, 20, tzinfo=timezone.utc))
         requested = {ticker for call in yahoo.call_args_list for ticker in call.args[0]}
         self.assertTrue({row[0] for row in ALIASES.values()} <= requested)
-        self.assertFalse((set(ALIASES) | {"JNPR"}) & requested)
+        self.assertFalse((set(ALIASES) | {"JNPR", "AES", "CYBR", "DBRG", "FIVG", "SIXG", "UFOX"}) & requested)
+        self.assertEqual(data["DataQuality"]["RotationAssets.FIVG"]["status"], "DISCONTINUED")
         self.assertNotIn("HAFG", data["RotationCompanies"])
-        self.assertEqual(data["Freshness"]["companies"]["total"], 298)
+        self.assertEqual(data["Freshness"]["companies"]["total"], 295)
         self.assertEqual(data["Freshness"]["companies"]["available"], 1)
         self.assertEqual(data["RotationCompanies"]["TEF"]["price"], 105)
         self.assertEqual(data["RotationCompanies"]["TEF"]["currency"], "EUR")

@@ -33,7 +33,15 @@ QUOTE_LISTINGS = {
     "SSNLF": QuoteListing("005930.KS", "Corea", "KRW", "Asia/Seoul"),
 }
 _BY_INSTRUMENT = {listing.instrument: listing for listing in QUOTE_LISTINGS.values()}
-WITHDRAWN_COMPANIES = {"JNPR": "Juniper Networks, adquirida por HPE"}
+WITHDRAWN_COMPANIES = {
+    "JNPR": "Juniper Networks, adquirida por HPE",
+    "AES": "AES, privatizada por el consorcio de GIP y EQT",
+    "CYBR": "CyberArk, adquirida por Palo Alto Networks",
+    "DBRG": "DigitalBridge, adquirida por SoftBank",
+}
+# El ETF sucesor incorpora otra estrategia. No sustituir la serie de redes
+# por una de espacio y conectividad ni utilizar las velas antiguas del disco.
+WITHDRAWN_PROXIES = {"FIVG": "Redes sin ETF comparable: cambió la estrategia del fondo"}
 
 
 def quote_listing(ticker: str) -> QuoteListing | None:
@@ -86,13 +94,13 @@ ROTATION_COMPANY_TICKERS.update({
     "Super Micro": "SMCI", "Arista": "ANET", "Nokia": "NOK",
     "Corning": "GLW", "Ciena": "CIEN", "Motorola Solutions": "MSI", "CommScope": "COMM",
     "Lumentum": "LITE", "Iron Mountain": "IRM", "SBA Communications": "SBAC",
-    "DigitalBridge": "DBRG", "CoreWeave": "CRWV", "Lamar": "LAMR", "Cloudflare": "NET",
+    "CoreWeave": "CRWV", "Lamar": "LAMR", "Cloudflare": "NET",
     "GE Vernova": "GEV", "Siemens": "SIEGY", "Emerson": "EMR", "Rockwell": "ROK",
     "Fluor": "FLR", "Jacobs": "J", "PPL": "PPL", "Dominion": "D",
-    "AES": "AES", "Johnson Controls": "JCI", "Daikin": "DKILF", "Lennox": "LII",
+    "Johnson Controls": "JCI", "Daikin": "DKILF", "Lennox": "LII",
     "nVent": "NVT", "SPX Technologies": "SPXC", "AAON": "AAON", "Munters": "MTRS",
     "Snowflake": "SNOW", "Datadog": "DDOG", "MongoDB": "MDB", "IBM": "IBM", "Okta": "OKTA",
-    "Akamai": "AKAM", "Gen Digital": "GEN", "Check Point": "CHKP", "CyberArk": "CYBR",
+    "Akamai": "AKAM", "Gen Digital": "GEN", "Check Point": "CHKP",
     "Tenable": "TENB", "SentinelOne": "S", "Rapid7": "RPD", "Varonis": "VRNS",
     "Rubrik": "RBRK", "Becton Dickinson": "BDX", "Medtronic": "MDT", "Stryker": "SYK",
     "Thermo Fisher": "TMO", "Danaher": "DHR", "Boston Scientific": "BSX", "HCA": "HCA",
@@ -142,11 +150,11 @@ ROTATION_THEME_COMPANIES = {
     "IGV": ["Microsoft", "Salesforce", "Adobe", "Intuit", "Synopsys", "Oracle", "ServiceNow", "Workday", "SAP", "Palantir", "Crowdstrike", "Palo Alto", "Autodesk", "Shopify", "HubSpot"],
     "AIQ": ["NVIDIA", "Microsoft", "Meta", "Amazon", "Alphabet", "Broadcom", "AMD", "Oracle", "Palantir", "Salesforce", "ServiceNow", "Arista", "Vertiv", "Super Micro", "Dell"],
     "FIVG": ["Apple", "Cisco", "Qualcomm", "Broadcom", "Ericsson", "Arista", "Marvell", "Nokia", "Corning", "Ciena", "Motorola Solutions", "CommScope", "Lumentum", "Dell"],
-    "SRVR": ["Equinix", "Digital Realty", "American Tower", "Crown Castle", "Iron Mountain", "SBA Communications", "DigitalBridge", "CoreWeave", "Lamar", "Amazon", "Microsoft", "Alphabet", "Oracle", "Vertiv", "Cisco"],
-    "GRID": ["Eaton", "ABB", "Schneider", "Quanta Services", "Hubbell", "GE Vernova", "Siemens", "Emerson", "Rockwell", "Fluor", "Jacobs", "PPL", "Dominion", "AES", "Duke Energy"],
+    "SRVR": ["Equinix", "Digital Realty", "American Tower", "Crown Castle", "Iron Mountain", "SBA Communications", "CoreWeave", "Lamar", "Amazon", "Microsoft", "Alphabet", "Oracle", "Vertiv", "Cisco"],
+    "GRID": ["Eaton", "ABB", "Schneider", "Quanta Services", "Hubbell", "GE Vernova", "Siemens", "Emerson", "Rockwell", "Fluor", "Jacobs", "PPL", "Dominion", "Duke Energy"],
     "VRT": ["Vertiv", "Modine", "Carrier", "Trane", "Eaton", "Johnson Controls", "Schneider", "Daikin", "Lennox", "Honeywell", "nVent", "SPX Technologies", "AAON", "Munters", "Emerson"],
     "SKYY": ["Amazon", "Microsoft", "Oracle", "Salesforce", "ServiceNow", "Alphabet", "Snowflake", "Datadog", "Cloudflare", "MongoDB", "Workday", "SAP", "IBM", "Akamai", "Cisco"],
-    "CIBR": ["Crowdstrike", "Palo Alto", "Fortinet", "Zscaler", "Check Point", "Okta", "Cloudflare", "CyberArk", "Tenable", "SentinelOne", "Rapid7", "Varonis", "Akamai", "Gen Digital", "Rubrik"],
+    "CIBR": ["Crowdstrike", "Palo Alto", "Fortinet", "Zscaler", "Check Point", "Okta", "Cloudflare", "Tenable", "SentinelOne", "Rapid7", "Varonis", "Akamai", "Gen Digital", "Rubrik"],
     "XLV": ["Eli Lilly", "UnitedHealth", "Johnson & Johnson", "AbbVie", "Merck", "Pfizer", "Abbott", "Becton Dickinson", "Medtronic", "Stryker", "Thermo Fisher", "Danaher", "Boston Scientific", "HCA", "CVS"],
     "XBI": ["Amgen", "Gilead", "Moderna", "Biogen", "Regeneron", "Vertex", "CRISPR Therapeutics", "Illumina", "BioNTech", "Alnylam", "AbbVie", "Eli Lilly", "Pfizer", "Danaher", "Thermo Fisher"],
     "PJP": ["Eli Lilly", "Johnson & Johnson", "Pfizer", "Merck", "AbbVie", "Bristol Myers Squibb", "Amgen", "Gilead", "Novo Nordisk", "AstraZeneca", "Sanofi", "Regeneron", "Takeda", "Eisai", "Vertex"],
@@ -155,7 +163,7 @@ ROTATION_THEME_COMPANIES = {
     "XLI": ["GE", "Caterpillar", "RTX", "Honeywell", "Union Pacific", "Deere", "3M", "Illinois Tool Works", "FedEx", "C.H. Robinson", "Waste Management", "Emerson", "Rockwell", "Parker-Hannifin", "Quanta Services"],
     "ITA": ["GE", "RTX", "Boeing", "Lockheed Martin", "Northrop Grumman", "General Dynamics", "L3Harris", "Honeywell", "Textron", "Caterpillar", "Kratos Defense", "Leidos", "TransDigm", "Curtiss-Wright", "Howmet Aerospace"],
     "XLY": ["Amazon", "Tesla", "Home Depot", "McDonald's", "Nike", "General Motors", "Ford", "Starbucks", "TJX", "Lowe's", "Booking", "Marriott", "AutoZone", "Target", "Costco"],
-    "XLU": ["NextEra", "Southern", "Duke Energy", "Constellation", "American Electric", "Dominion Energy", "Exelon", "American Water", "Vistra", "PPL", "Public Service Enterprise", "AES", "Edison International", "Xcel Energy", "Sempra"],
+    "XLU": ["NextEra", "Southern", "Duke Energy", "Constellation", "American Electric", "Dominion Energy", "Exelon", "American Water", "Vistra", "PPL", "Public Service Enterprise", "Edison International", "Xcel Energy", "Sempra"],
     "XLB": ["Linde", "Sherwin-Williams", "Freeport", "Ecolab", "Air Products", "Newmont", "Rio Tinto", "Nucor", "Corteva", "Dow", "Vulcan Materials", "Martin Marietta", "Mosaic", "Albemarle", "Eastman Chemical"],
     "XLE": ["Exxon", "Chevron", "ConocoPhillips", "EOG Resources", "Schlumberger", "Occidental", "Phillips 66", "Marathon Petroleum", "Halliburton", "Baker Hughes", "Valero", "Devon Energy", "Kinder Morgan", "Williams", "ONEOK"],
     "EWJ": ["Toyota", "Sony", "Mitsubishi UFJ", "Keyence", "SoftBank", "Honda", "Hitachi", "Nintendo", "Mitsui", "Recruit", "Fast Retailing", "Panasonic", "Canon", "Mizuho", "Itochu"],

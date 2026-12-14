@@ -18,7 +18,7 @@ import pandas as pd
 
 from config import CHART_SERIES_CACHE_DIR, CHART_SERIES_CACHE_TTL_SECONDS, CHART_SERIES_POINTS
 from data_ingestion import _ohlc_series, _yf_download
-from rotation_catalog import WITHDRAWN_COMPANIES, provider_symbol, quote_listing
+from rotation_catalog import WITHDRAWN_COMPANIES, WITHDRAWN_PROXIES, provider_symbol, quote_listing
 
 _TICKER_RE = re.compile(r"^[A-Z0-9^][A-Z0-9.^=_-]{0,19}$")
 _ALIASES = {
@@ -109,6 +109,8 @@ def normalize_chart_ticker(raw_ticker: str) -> tuple[str, str]:
     ticker = str(raw_ticker or "").strip().upper()
     if not ticker or not _TICKER_RE.fullmatch(ticker):
         raise ValueError("Ticker no válido")
+    if ticker in WITHDRAWN_PROXIES:
+        raise ValueError(f"{ticker} · {WITHDRAWN_PROXIES[ticker]}")
     if ticker in WITHDRAWN_COMPANIES:
         raise ValueError(f"Cotización retirada: {ticker} · {WITHDRAWN_COMPANIES[ticker]}")
     return _ALIASES.get(ticker, (ticker, provider_symbol(ticker)))
