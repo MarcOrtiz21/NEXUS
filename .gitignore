@@ -20,6 +20,7 @@ data/cache/**/*.json
 data/history/*.csv
 data/history/*.json
 data/history/*.jsonl
+data/history/score_pairs.enabled
 data/history/.*.lock
 data/history/*.sqlite3*
 data/reports/*.json

@@ -26,7 +26,7 @@ from config import WEB_DASHBOARD_HOST, WEB_DASHBOARD_PORT
 from history_view import summarize_history
 from paper_trading import summarize_paper_trading
 from signal_track_record import evaluate_session_track_record
-from snapshot_service import SnapshotBusyError, snapshot_service
+from snapshot_service import SnapshotBusyError, shadow_recording, snapshot_service
 from user_settings import (
     NATIVE_SETTINGS_KEYS,
     native_settings_payload,
@@ -50,7 +50,7 @@ _CODE_ROOT = Path(__file__).resolve().parent
 
 def code_changed_since_start(root: Path = _CODE_ROOT, started_at: float = _STARTED_AT) -> bool:
     """Indica si algún módulo Python cambió después de arrancar el motor."""
-    for path in chain(root.glob("*.py"), (root / "risk_filters").glob("*.py")):
+    for path in chain(root.glob("*.py"), (root / "risk_filters").glob("*.py"), (root / "research").glob("*.py")):
         try:
             if path.stat().st_mtime > started_at:
                 return True
@@ -406,6 +406,7 @@ def api_status() -> JSONResponse:
         **status_report(snapshot_service.peek_current()),
         "sources": engine_status.source_status(),
         "scheduled_refresh": engine_status.last_scheduled(background_refresh.LOCK_FILE),
+        "shadow_recording": shadow_recording.status(),
     }, headers={"Cache-Control": "no-store"})
 
 

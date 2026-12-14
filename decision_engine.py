@@ -6,6 +6,7 @@ conclusión operativa trazable: acción, score, confianza y asignación.
 """
 
 from dataclasses import dataclass, asdict
+from datetime import datetime, timezone
 import math
 from typing import Any, Dict, List
 
@@ -42,7 +43,7 @@ from config import (
 )
 from logic_engine import MarketStatus
 from decision_intelligence import classify_vix_regime, format_obs_date, forward_pe_input_is_verified
-from market_calendar import UNVERIFIED_MARKET_LABEL, assess_market_staleness
+from market_calendar import UNVERIFIED_MARKET_LABEL, assess_market_staleness, parse_utc_timestamp
 from utils import trend_label, weighted_signed
 
 
@@ -95,6 +96,7 @@ class DecisionEngine:
     # Optativo y transitorio: nunca se copia a DecisionResult ni a su serialización.
     trace_history: bool = False
     history_trace: tuple[int, int] | None = None
+    history_evaluated_at: datetime | None = None
 
     def __init__(
         self,
@@ -114,12 +116,18 @@ class DecisionEngine:
         self.history_reason = history_reason
         self.calendar = calendar or {}
 
-    def evaluate(self) -> DecisionResult:
+    def evaluate(self, *, reference_time: datetime | None = None) -> DecisionResult:
         if self.trace_history:
             self.history_trace = None
         missing = self._missing_required_inputs()
         inputs_used = self._inputs_used()
-        staleness = assess_market_staleness(self.data)
+        if self.trace_history:
+            self.history_evaluated_at = (
+                reference_time or parse_utc_timestamp(self.data.get("_as_of")) or datetime.now(timezone.utc)
+            )
+            staleness = assess_market_staleness(self.data, now=self.history_evaluated_at)
+        else:
+            staleness = assess_market_staleness(self.data)
         is_stale = bool(staleness["is_stale"])
         stale_since = staleness["stale_since"]
 

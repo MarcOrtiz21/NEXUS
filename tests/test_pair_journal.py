@@ -10,7 +10,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -20,7 +20,7 @@ from history_view import compact_history_row
 from logic_engine import MarketStatus
 from research import audit_pairs
 from research import pair_journal as journal
-from research.pair_capture import PairRecorder, observation
+from research.pair_capture import LocalShadowRecording, PairRecorder, observation
 from research.series import ASSETS, CLOSES
 from signal_track_record import evaluate_track_record, history_buy_scale
 from tests.test_decision_engine import _base_data
@@ -220,6 +220,82 @@ class TestPairCapture(TemporaryJournal):
         with patch("research.pair_journal.append", side_effect=OSError(PRIVATE)):
             build_snapshot(use_news=False, history_loader=lambda: [], pair_recorder=recorder)
         self.assertEqual(recorder.counters(), {"pareja_guardada": 1, "diario_no_disponible": 1})
+
+
+class TestInstalledShadowWiring(TemporaryJournal):
+    def test_only_opted_in_local_builds_write_not_cache_reads_or_scheduled_jobs(self):
+        from snapshot_service import SnapshotService
+        from uuid import uuid4
+
+        control = LocalShadowRecording(self.root)
+        calls = []
+
+        def builder(**options):
+            calls.append(options)
+            return {"captured_at_utc": str(len(calls))}
+
+        service = SnapshotService(builder=builder, shadow=control)
+        service.get()
+        self.assertEqual(calls, [{"export": False}])
+        control.marker.parent.mkdir()
+        control.marker.touch(mode=0o600)
+        self.assertTrue(control.status()["enabled"])
+        self.assertFalse(self.path.exists())
+
+        service.get()
+        self.assertEqual(len(calls), 1)
+        service.get(force=True, export=True, automatic=True)
+        self.assertEqual(calls[-1], {"export": True, "automatic": True})
+        attempt = uuid4()
+        service.get(force=True, export=True, automatic=True, attempt_id=attempt)
+        self.assertEqual(calls[-1], {"export": True, "automatic": True, "pair_recorder": control.recorder})
+        service.get(force=True, export=True, automatic=True, attempt_id=attempt)
+        self.assertEqual(len(calls), 3)
+
+        control.marker.chmod(0o644)
+        self.assertFalse(control.status()["enabled"])
+        service.get(force=True)
+        self.assertEqual(calls[-1], {"export": False})
+
+    def test_local_opt_in_emits_an_eligible_pair_without_changing_production(self):
+        from snapshot_service import SnapshotService
+
+        stamp, data = market()
+        history_rows = history(stamp)
+        control = LocalShadowRecording(self.root)
+
+        def builder(**options):
+            return build_snapshot(use_news=False, history_loader=lambda: history_rows, **options)
+
+        service = SnapshotService(builder=builder, shadow=control)
+        with patch("data_ingestion.fetch_market_data", return_value=data), \
+             patch("logic_engine.check_macro_events", return_value={"event_imminent": False}), \
+             patch("history.export_decision_snapshot") as export, \
+             patch("utils.datetime", wraps=datetime) as clock:
+            clock.now.return_value = stamp
+            normal = service.get()
+            self.assertFalse(self.path.exists())
+            control.marker.parent.mkdir()
+            control.marker.touch(mode=0o600)
+            shadow = service.get(force=True)
+            export.assert_not_called()
+
+        self.assertEqual(normal["decision_dict"], shadow["decision_dict"])
+        self.assertEqual(snapshot_signature(normal), snapshot_signature(shadow))
+        pair, = journal.read(self.root)
+        self.assertEqual(pair["kind"], "pair")
+        self.assertEqual(pair["with_history"]["score"], normal["decision"].score)
+        self.assertEqual(pair["captured_at"], stamp.isoformat())
+        self.assertEqual(audit_pairs._reason(pair), "permiso_explicito")
+        self.assertEqual(control.status(), {"enabled": True, "counts": {"pareja_guardada": 1}})
+
+    def test_symlink_cannot_enable_recording(self):
+        control = LocalShadowRecording(self.root)
+        control.marker.parent.mkdir()
+        target = self.root / "other-file"
+        target.touch(mode=0o600)
+        control.marker.symlink_to(target)
+        self.assertIsNone(control.active_recorder())
 
 
 class TestPairStorage(TemporaryJournal):

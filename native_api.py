@@ -16,7 +16,10 @@ from native_alerts import native_alerts
 from source_quality_report import news_coverage
 from functools import cache
 from datetime import datetime, timezone
-from typing import Any, Dict
+from typing import TYPE_CHECKING, Any, Dict
+
+if TYPE_CHECKING:
+    from research.pair_capture import PairRecorder
 
 from decision_intelligence import (
     apply_stance_confidence,
@@ -290,7 +293,9 @@ def native_content_hash(snapshot: Dict[str, Any]) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> Dict[str, Any]:
+def build_native_snapshot(
+    *, export: bool = False, automatic: bool = False, pair_recorder: PairRecorder | None = None,
+) -> Dict[str, Any]:
     # El motor calibra con las 80 últimas previas. Al exportar actualiza este
     # mismo lote con la fila confirmada; la vista conserva 120 y el informe 180 días.
     @cache
@@ -298,7 +303,8 @@ def build_native_snapshot(*, export: bool = False, automatic: bool = False) -> D
         return load_history_jsonl(for_snapshot=True)
 
     # Carga diferida: no fijar la calibración antes de la descarga de mercado.
-    raw = build_snapshot(use_news=True, export=export, automatic=automatic, history_loader=read_history)
+    shadow = {"pair_recorder": pair_recorder} if pair_recorder is not None else {}
+    raw = build_snapshot(use_news=True, export=export, automatic=automatic, history_loader=read_history, **shadow)
     history_batch = read_history()
     enter_phase("report")
     data = raw["data"]

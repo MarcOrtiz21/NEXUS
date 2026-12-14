@@ -1,6 +1,6 @@
 # Contraste exacto del ajuste histórico · v1
 
-**Apagado por defecto.** El lector no inicia NEXUS, no llama a la red,
+**Apagado por defecto en cada instalación.** El lector no inicia NEXUS, no llama a la red,
 no abre claves, cuentas ni historiales de operaciones y no crea archivos.
 
 ```bash
@@ -16,12 +16,16 @@ el panel: una línea omitida podría contener un veto. Sólo se emiten agregados
 
 ## Cómo se obtiene una pareja
 
-No hay interruptor de usuario, variable de entorno, tarea periódica ni llamada
-desde la app. El único punto de entrada es el parámetro Python explícito
-`pair_recorder` de `utils.build_snapshot`. Un investigador que ya disponga
-de un flujo de capturas autorizado puede pasar una instancia persistente de
-`research.pair_capture.PairRecorder(directorio_data)` a ese flujo. No hace falta
-activar exportaciones. Es una opción de diagnóstico, no de operación.
+En la instalación local, la presencia del archivo privado
+`data/history/score_pairs.enabled` (nuevo archivo, modo 0600, ignorado por
+Git) permite al servidor registrar las capturas que ya calcula para la app.
+No se programa ningún trabajo, no se registran refrescos de la tarea externa
+programada ni se recalculan lecturas de caché. No hace falta exportar.
+`/api/status` informa si está activado y devuelve solo recuentos en memoria.
+Para desactivarlo basta retirar el marcador; el diario se conserva.
+En un flujo experimental se puede pasar explícitamente
+`research.pair_capture.PairRecorder(directorio_data)` a `utils.build_snapshot`.
+Es una opción de diagnóstico, no de operación.
 La instancia no escribe nada al construirse. Su método `counters()` distingue
 parejas, rechazos y fallos de escritura durante la vida del proceso.
 

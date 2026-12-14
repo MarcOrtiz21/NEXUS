@@ -14,9 +14,10 @@ from time import monotonic
 from typing import Any, Callable, Dict
 from uuid import UUID
 
-from config import NATIVE_SNAPSHOT_TTL_SECONDS
+from config import DATA_DIR, NATIVE_SNAPSHOT_TTL_SECONDS
 from native_api import build_native_snapshot
 from engine_status import BuildProgress, emit_event
+from research.pair_capture import LocalShadowRecording
 
 DEFAULT_BUSY_WAIT_SECONDS = 25.0
 DEFAULT_CACHED_WAIT_SECONDS = 0.2
@@ -47,8 +48,10 @@ class SnapshotService:
         busy_wait_seconds: float = DEFAULT_BUSY_WAIT_SECONDS,
         cached_wait_seconds: float = DEFAULT_CACHED_WAIT_SECONDS,
         retry_after_seconds: int = DEFAULT_RETRY_AFTER_SECONDS,
+        *, shadow: LocalShadowRecording | None = None,
     ) -> None:
         self._builder = builder
+        self._shadow = shadow
         self.progress = BuildProgress()
         self._ttl_seconds = max(0, int(ttl_seconds))
         self._busy_wait_seconds = max(0.0, float(busy_wait_seconds))
@@ -122,11 +125,15 @@ class SnapshotService:
 
         try:
             with self.progress.measure():
-                snapshot = (
-                    self._builder(export=export, automatic=True)
-                    if automatic
-                    else self._builder(export=export)
-                )
+                options: Dict[str, Any] = {"export": export}
+                if automatic:
+                    options["automatic"] = True
+                # El refresco externo programado llega sin identificador.
+                # Las peticiones de la app ya usan uno al exportar.
+                if self._shadow is not None and (not automatic or attempt_id is not None):
+                    if (recorder := self._shadow.active_recorder()) is not None:
+                        options["pair_recorder"] = recorder
+                snapshot = self._builder(**options)
         except BaseException:
             with self._condition:
                 self._finish_build_locked()
@@ -193,4 +200,5 @@ class SnapshotService:
             self._completed_attempts.clear()
 
 
-snapshot_service = SnapshotService()
+shadow_recording = LocalShadowRecording(DATA_DIR)
+snapshot_service = SnapshotService(shadow=shadow_recording)

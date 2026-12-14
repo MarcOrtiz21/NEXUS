@@ -18,7 +18,8 @@ from .series import ASSETS, number, timestamp
 FILENAME = "score_pairs.v1.jsonl"
 MAX_LINE = 4096
 MAX_BYTES = 64 * 1024 * 1024
-MODEL = "nexus-macro.2c10789.v1"
+# Identifica la base integrada de datos y señales, no la rama experimental original.
+MODEL = "nexus-macro.76de541.v1"
 METHOD = "buy-scale.80-capturas.dias-5-20.v1"
 REJECTIONS = {"historial_invalido", "replica_discrepante", "datos_invalidos", "sin_score"}
 STATES = {"OK", "STALE", "INVALID", "MISSING", "UNKNOWN", "ERROR", "CONFLICT"}

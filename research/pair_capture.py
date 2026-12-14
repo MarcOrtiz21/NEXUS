@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import stat
 import threading
 from collections import Counter
 from datetime import datetime, timezone
@@ -84,7 +86,7 @@ def _replicate(engine: Any, actual: Any) -> dict:
                                  sentiment_result=engine.sentiment_result, calendar=engine.calendar,
                                  history_scale=scale, history_reason=reason)
         replica.trace_history = True
-        result = replica.evaluate()
+        result = replica.evaluate(reference_time=engine.history_evaluated_at)
         if replica.history_trace is None or _gates(actual) != _gates(result):
             raise _Rejected("replica_discrepante")
         return _plan(result), replica.history_trace
@@ -131,9 +133,12 @@ class PairRecorder:
         self._lock = threading.Lock()
         self._counts = Counter()
 
-    def observe(self, engine: Any, actual: Any, calibration: dict, cut: tuple | None) -> None:
+    def observe(
+        self, engine: Any, actual: Any, calibration: dict, cut: tuple | None,
+        *, decided_at: datetime | None = None,
+    ) -> None:
         try:
-            row = observation(engine, actual, calibration, cut, datetime.now(timezone.utc))
+            row = observation(engine, actual, calibration, cut, decided_at or datetime.now(timezone.utc))
             result = journal.append(self.data_dir, row)
             if result == "guardado":
                 result = row.get("reason", "pareja_guardada")
@@ -148,3 +153,26 @@ class PairRecorder:
         """Incluye los intentos que no llegaron al fichero, sin exponer rutas ni excepciones."""
         with self._lock:
             return dict(self._counts)
+
+
+class LocalShadowRecording:
+    """Opt-in privado para el servidor local; no programa ni inicia capturas."""
+
+    def __init__(self, data_dir: Path):
+        self.recorder = PairRecorder(data_dir)
+        self.marker = Path(data_dir) / "history" / "score_pairs.enabled"
+
+    def active_recorder(self) -> PairRecorder | None:
+        try:
+            if self.marker.parent.is_symlink() or self.marker.parent.parent.is_symlink():
+                return None
+            meta = self.marker.lstat()
+        except OSError:
+            return None
+        if (stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1
+                and meta.st_uid == os.getuid() and meta.st_mode & 0o077 == 0):
+            return self.recorder
+        return None
+
+    def status(self) -> dict[str, Any]:
+        return {"enabled": self.active_recorder() is not None, "counts": self.recorder.counters()}

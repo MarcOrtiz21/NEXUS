@@ -164,6 +164,7 @@ def build_snapshot(
     if pair_recorder is not None:
         engine.trace_history = True
     decision = engine.evaluate()
+    decided_at = datetime.now(timezone.utc) if pair_recorder is not None else None
     apply_stance_confidence(decision, data, calendar)
     rotation = RotationEngine(data).evaluate()
     export_paths = (
@@ -192,7 +193,7 @@ def build_snapshot(
     }
     if pair_recorder is not None:
         try:
-            pair_recorder.observe(engine, decision, calibration, pair_cut)
+            pair_recorder.observe(engine, decision, calibration, pair_cut, decided_at=decided_at)
         except Exception:
             pass  # La investigación no cambia el resultado ni la disponibilidad del motor.
     return snapshot
