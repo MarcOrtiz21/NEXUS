@@ -1489,10 +1489,9 @@ import Darwin
         let freshMode = PresentationPolicy.staleReadingPresentation(for: freshSnap, isRefreshing: false)
         precondition(!freshMode.isActive)
         precondition(freshMode.showsConditionalAllocation)
-        precondition(freshMode.cardOpacity == 1.0)
         precondition(PresentationPolicy.notices(for: freshSnap, error: nil, isRefreshing: false).map(\.kind) == [.block])
 
-        // 1. Solo datos caducados (sin bloqueo de calendario): atenúa tarjeta, oculta «si se abre»,
+        // 1. Solo datos caducados (sin bloqueo de calendario): oculta «si se abre»,
         // muestra franja con fecha y progreso al actualizar, y no duplica el banner superior en Resumen.
         var root = try JSONSerialization.jsonObject(with: baseData) as! [String: Any]
         root["status"] = "UNKNOWN"
@@ -1512,7 +1511,6 @@ import Darwin
         let staleIdle = PresentationPolicy.staleReadingPresentation(for: staleOnly, isRefreshing: false)
         precondition(staleIdle.isActive)
         precondition(!staleIdle.showsConditionalAllocation)
-        precondition(staleIdle.cardOpacity < 1.0)
         precondition(!staleIdle.showsProgress)
         precondition(staleIdle.bannerText.contains("Datos del 20 oct"))
         precondition(PresentationPolicy.notices(for: staleOnly, error: nil, isRefreshing: true).map(\.kind) == [.stale])
@@ -1524,6 +1522,7 @@ import Darwin
 
         // Sin fecha verificable no se muestra una fecha inventada ni un reparto.
         var unverified = root
+        unverified["captured_at_utc"] = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-180))
         var unverifiedDecision = decision
         unverifiedDecision.removeValue(forKey: "stale_since")
         unverifiedDecision["operational_pause_reason"] = "Vigencia de mercado sin confirmar"

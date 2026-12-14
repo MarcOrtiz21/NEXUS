@@ -96,7 +96,6 @@ struct OverviewView: View {
             showsConditionalAllocation: stalePresentation.showsConditionalAllocation,
             prioritizesOverviewPlan: true
         )
-        .opacity(stalePresentation.cardOpacity)
     }
 
     private var trackThesisCard: some View {

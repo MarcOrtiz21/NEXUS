@@ -394,7 +394,6 @@ enum PresentationPolicy {
                 isActive: false,
                 bannerText: "",
                 showsConditionalAllocation: true,
-                cardOpacity: 1.0,
                 showsProgress: false
             )
         }
@@ -414,7 +413,6 @@ enum PresentationPolicy {
             isActive: true,
             bannerText: bannerText,
             showsConditionalAllocation: false,
-            cardOpacity: 0.62,
             showsProgress: isRefreshing
         )
     }
@@ -609,7 +607,6 @@ struct StaleReadingPresentation: Equatable {
     let isActive: Bool
     let bannerText: String
     let showsConditionalAllocation: Bool
-    let cardOpacity: Double
     let showsProgress: Bool
 }
 
